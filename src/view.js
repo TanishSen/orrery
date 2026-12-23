@@ -119,7 +119,8 @@ export class View {
     let s;
     if (mode === "over") {
       let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (const p of game.planets.slice(Math.max(game.from, game.at - 24), game.at + 1)) {
+      const first = Math.min(game.at, Math.max(game.from, game.at - 24));
+      for (const p of game.planets.slice(first, game.at + 1)) {
         const r = p.ring + 40;
         x0 = Math.min(x0, p.x - r);
         x1 = Math.max(x1, p.x + r);
