@@ -48,6 +48,18 @@ test("the demo keeps flying behind the title", async ({ page }) => {
   expect(await page.evaluate(() => globalThis.orrery.game.at)).toBeGreaterThan(1);
 });
 
+test("the planets stay clear of the title on a short phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.goto("/");
+  await page.waitForTimeout(800);
+  const [label, words] = await page.evaluate(() => {
+    const { game, view } = globalThis.orrery;
+    const planet = game.planets[game.at];
+    return [(planet.y + planet.ring + 52 - view.top) * view.s, document.querySelector("h1").getBoundingClientRect().top];
+  });
+  expect(label).toBeLessThan(words);
+});
+
 test("play, score, lose, and play again", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Play" }).click();
