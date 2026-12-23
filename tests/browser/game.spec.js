@@ -40,9 +40,12 @@ const loseComet = (page) =>
   });
 
 test("the demo keeps flying behind the title", async ({ page }) => {
+  test.setTimeout(60000);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Orrery" })).toBeVisible();
-  await expect.poll(() => page.evaluate(() => globalThis.orrery.game.at), { timeout: 15000 }).toBeGreaterThan(1);
+  // Counted in the game's own time, since a slow machine draws fewer frames.
+  await page.waitForFunction(() => globalThis.orrery.game.time > 9, null, { timeout: 50000 });
+  expect(await page.evaluate(() => globalThis.orrery.game.at)).toBeGreaterThan(1);
 });
 
 test("play, score, lose, and play again", async ({ page }) => {
