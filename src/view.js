@@ -50,14 +50,13 @@ export class View {
     this.camera = null;
   }
 
-  // Each planet gets a stone, never the same as the one before it.
+  // Each planet gets a stone, never the same as the two before it.
   dressPlanets(game) {
     while (this.dress.length < game.planets.length) {
       const p = game.planets[this.dress.length];
-      const last = this.dress.at(-1);
-      const stone = last
-        ? (last.stone + 1 + Math.floor(p.look * (STONES.length - 1))) % STONES.length
-        : Math.floor(p.look * STONES.length);
+      const recent = this.dress.slice(-2).map((d) => d.stone);
+      const choice = STONES.map((_, i) => i).filter((i) => !recent.includes(i));
+      const stone = choice[Math.floor(p.look * choice.length)];
       const extra = (p.look * 97) % 1;
       this.dress.push({
         stone,
@@ -229,7 +228,7 @@ export class View {
     ctx.lineWidth = 1.4 / s;
     ctx.lineJoin = "round";
     for (const leg of this.route) {
-      if (leg.from < game.at - 40) continue;
+      if (leg.from < game.at - (mode === "title" ? 1 : 40)) continue;
       const { points } = leg;
       const last = leg === this.route.at(-1) && game.phase === "lost";
       ctx.strokeStyle = brass(last ? 0.35 : mode === "over" ? 0.95 : 0.55);
@@ -244,7 +243,9 @@ export class View {
     const p = game.planets[i];
     const d = this.dress[i];
     const ahead = i - game.at;
-    const goal = mode === "over" ? (ahead > 0 ? 0 : 1) : ahead <= 1 ? 1 : ahead === 2 ? 0.45 : 0;
+    let goal = ahead <= 1 ? 1 : ahead === 2 ? 0.45 : 0;
+    if (mode === "over") goal = ahead > 0 ? 0 : 1;
+    if (mode === "title" && ahead < 0) goal = 0; // keep the space behind the words clear
     d.alpha += (goal - d.alpha) * (1 - Math.exp(-4 * dt));
     d.pulse = Math.min(1, d.pulse + dt / 0.9);
     if (d.alpha < 0.01 || !this.seen(p, p.ring + 60)) return;
