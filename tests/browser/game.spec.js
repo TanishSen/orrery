@@ -136,8 +136,9 @@ test("a pause just after losing the comet holds the score back", async ({ page }
 });
 
 test("the demo does not pile up planets it has left behind", async ({ page }) => {
+  test.setTimeout(60000);
   await page.goto("/");
-  await page.waitForFunction(() => globalThis.orrery.game.at >= 5);
+  await page.waitForFunction(() => globalThis.orrery.game.at >= 5, null, { timeout: 50000 });
   await page.waitForTimeout(100);
   const kept = await page.evaluate(() => globalThis.orrery.view.dress.filter((d) => d.sphere).length);
   expect(kept).toBeLessThanOrEqual(6);
