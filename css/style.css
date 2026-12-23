@@ -312,8 +312,10 @@ footer a {
 
 @media (prefers-reduced-motion: reduce) {
   .words,
-  .pause {
-    transform: none;
+  .pause,
+  [data-mode="title"] .title,
+  [data-mode="over"] .over,
+  [data-paused] .pause {
     transition: none;
   }
 }

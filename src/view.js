@@ -30,9 +30,14 @@ export class View {
   reset() {
     this.dress = [];
     this.trail = [];
-    this.route = [];
+    this.clearRoute();
     this.notes = [];
     this.lostFor = 0;
+  }
+
+  clearRoute() {
+    this.route = [];
+    this.leg = null;
   }
 
   resize() {
@@ -79,6 +84,7 @@ export class View {
     while (this.trail.length && this.time - this.trail[0].t > TRAIL) this.trail.shift();
     if (game.phase === "flight" && this.leg?.from !== game.at) {
       this.route.push((this.leg = { from: game.at, points: [] }));
+      if (game.demo && this.route.length > 3) this.route.shift();
     }
     // Keep drawing for a moment after a catch, until the line meets the ring.
     const p = game.planets[game.at];
@@ -244,10 +250,14 @@ export class View {
     const d = this.dress[i];
     const ahead = i - game.at;
     let goal = ahead <= 1 ? 1 : ahead === 2 ? 0.45 : 0;
-    if (mode === "over") goal = ahead > 0 ? 0 : 1;
+    if (mode === "over") goal = ahead > 0 || i < game.from ? 0 : 1;
     if (mode === "title" && ahead < 0) goal = 0; // keep the space behind the words clear
     d.alpha += (goal - d.alpha) * (1 - Math.exp(-4 * dt));
     d.pulse = Math.min(1, d.pulse + dt / 0.9);
+    // Planets left behind only need their last picture, for the chart at the end.
+    // The demo has no chart, so it lets them go.
+    if (ahead < -2 && mode === "title") d.sphere = null;
+    else if (ahead < -2) d.sphere?.settle();
     if (d.alpha < 0.01 || !this.seen(p, p.ring + 60)) return;
 
     ctx.globalAlpha = d.alpha;

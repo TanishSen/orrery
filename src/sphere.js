@@ -79,10 +79,15 @@ export class Sphere {
     this.used = used;
   }
 
+  // Keep the picture and free everything needed to turn it.
+  settle() {
+    if (this.ready) this.pixels = this.row = this.col = this.lit = this.shine = this.rim = this.image = null;
+  }
+
   // `spin` is in whole turns.
   draw(spin) {
     const map = maps.get(this.stone);
-    if (!map) return false;
+    if (!map || !this.image) return false;
     const { pixels, row, col, lit, shine, rim, used } = this;
     const out = this.image.data;
     const shift = (((spin % 1) + 1) % 1) * WIDTH;

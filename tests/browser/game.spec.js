@@ -93,11 +93,39 @@ test("sound is off until asked for", async ({ page }) => {
   await sound.click();
   await expect(sound).toHaveText("Sound on");
   await expect(page.locator("html")).toHaveAttribute("data-mode", "title");
+
+  // Space still belongs to the game after the click.
+  await page.keyboard.press("Space");
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
+  await expect(sound).toHaveText("Sound on");
 });
 
-test("the title stays calm for people who ask for less motion", async ({ page }) => {
+test("the title holds still for people who ask for less motion, and play still works", async ({ page }) => {
+  const state = () => page.evaluate(() => [globalThis.orrery.game.time, globalThis.orrery.view.still]);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  await page.waitForTimeout(4000);
-  expect(await page.evaluate(() => [globalThis.orrery.game.at, globalThis.orrery.view.still])).toEqual([0, true]);
+  await page.waitForTimeout(500);
+  expect(await state()).toEqual([0, true]);
+  await page.getByRole("button", { name: "Play" }).click();
+  await playTo(page, 1);
+  await expect(page.locator("#score")).toHaveText(/^[12]$/);
+});
+
+test("a pause just after losing the comet holds the score back", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Play" }).click();
+  await loseComet(page);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(1000);
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
+  await page.getByRole("button", { name: "Carry on" }).click();
+  await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();
+});
+
+test("the demo does not pile up planets it has left behind", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForFunction(() => globalThis.orrery.game.at >= 5);
+  await page.waitForTimeout(100);
+  const kept = await page.evaluate(() => globalThis.orrery.view.dress.filter((d) => d.sphere).length);
+  expect(kept).toBeLessThanOrEqual(6);
 });

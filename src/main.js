@@ -48,7 +48,7 @@ function demo() {
 function start() {
   if (mode === "title") {
     takeOver(game);
-    view.route = [];
+    view.clearRoute();
   } else {
     game = createGame({ seed: seed(), heading: heading() });
     view.reset();
@@ -111,7 +111,7 @@ function advance(dt) {
   owed += dt;
   while (owed >= STEP) {
     owed -= STEP;
-    if (mode === "title" && !quiet.matches && shouldRelease(game)) release(game);
+    if (mode === "title" && shouldRelease(game)) release(game);
     for (const event of step(game)) {
       if (event.type === "catch") {
         view.dressPlanets(game);
@@ -121,7 +121,6 @@ function advance(dt) {
           sound.caught(game.catches, event.graze);
         }
       }
-      if (event.type === "lost" && mode === "play") setTimeout(end, 700);
     }
   }
 }
@@ -130,8 +129,13 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000 || 0);
   last = now;
   if (!paused) {
-    advance(dt);
-    view.track(game, dt);
+    // Behind the title, hold still for people who ask for less motion.
+    if (mode !== "title" || !quiet.matches) {
+      advance(dt);
+      view.track(game, dt);
+    }
+    // Watch the comet go for a moment before the score comes up.
+    if (mode === "play" && view.lostFor > 0.7) end();
     view.draw(game, mode, dt);
   }
   requestAnimationFrame(frame);
@@ -152,7 +156,9 @@ window.addEventListener("keydown", (event) => {
 $("play").addEventListener("click", start);
 $("again").addEventListener("click", start);
 $("resume").addEventListener("click", () => pause(false));
-$("sound").addEventListener("click", () => {
+$("sound").addEventListener("click", (event) => {
+  // After a mouse click, give the space key back to the comet.
+  if (event.detail) $("sound").blur();
   sound.set(!sound.on);
   $("sound").setAttribute("aria-pressed", sound.on);
   $("sound").textContent = sound.on ? "Sound on" : "Sound off";
