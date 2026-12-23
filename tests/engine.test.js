@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { STEP, TURNS, aim, createGame, difficulty, release, shouldRelease, step, takeOver } from "../src/engine.js";
+
+const TAU = Math.PI * 2;
+
+function run(game, seconds, each = () => {}) {
+  const events = [];
+  for (let t = 0; t < seconds; t += STEP) {
+    events.push(...step(game));
+    if (each(game, events) === false) break;
+  }
+  return events;
+}
+
+const distance = (game, p) => Math.hypot(game.comet.x - p.x, game.comet.y - p.y);
+
+test("the same seed gives the same planets", () => {
+  const places = (seed) => createGame({ seed }).planets.map((p) => [p.x, p.y, p.ring]);
+  assert.deepEqual(places(7), places(7));
+  assert.notDeepEqual(places(7), places(8));
+});
+
+test("a waiting comet stays on its ring", () => {
+  const game = createGame({ seed: 3 });
+  run(game, 2, () => {
+    assert.ok(Math.abs(distance(game, game.planets[0]) - game.planets[0].ring) < 1.5);
+  });
+  assert.equal(game.phase, "orbit");
+});
+
+test("a good release is caught by the next planet and scores", () => {
+  const game = createGame({ seed: 5 });
+  const events = run(game, 10, (g, seen) => {
+    if (g.at === 0 && shouldRelease(g, 0)) release(g);
+    return !seen.length;
+  });
+  assert.equal(events[0].type, "catch");
+  assert.equal(game.at, 1);
+  assert.equal(game.score, events[0].points);
+});
+
+test("a release away from every planet loses the comet", () => {
+  const game = createGame({ seed: 5 });
+  run(game, 10, (g) => !(aim(g) === Infinity && aim(g, g.planets[2]) === Infinity));
+  assert.equal(release(game), true);
+  const events = run(game, 3, (g) => g.phase !== "lost");
+  assert.equal(events.at(-1).type, "lost");
+  assert.equal(game.score, 0);
+});
+
+test("a ring wears out after its last turn", () => {
+  const game = createGame({ seed: 2 });
+  const events = run(game, 30, (g) => {
+    if (g.at === 0 && shouldRelease(g)) release(g);
+    return g.at === 0 || g.phase === "orbit";
+  });
+  assert.equal(events.at(-1).type, "slip");
+  assert.ok(game.swept >= TURNS * TAU);
+});
+
+test("the first ring never wears out", () => {
+  const game = createGame({ seed: 2 });
+  run(game, 60);
+  assert.equal(game.phase, "orbit");
+});
+
+test("the demo plays on forever and never gets harder", () => {
+  const game = createGame({ seed: 4, demo: true });
+  run(game, 300, (g) => void (shouldRelease(g) && release(g)));
+  assert.ok(game.at > 50);
+  assert.equal(game.planets.at(-1).ring, difficulty(0).ring);
+});
+
+test("taking over from the demo starts the score at nothing", () => {
+  for (const phase of ["orbit", "flight"]) {
+    const game = createGame({ seed: 4, demo: true });
+    run(game, 60, (g) => {
+      if (shouldRelease(g)) release(g);
+      return !(g.at >= 5 && g.phase === phase);
+    });
+    takeOver(game);
+    assert.equal(game.score, 0);
+    const events = run(game, 20, (g, seen) => {
+      if (shouldRelease(g)) release(g);
+      return seen.filter((e) => e.type === "catch").length < 2;
+    }).filter((e) => e.type === "catch");
+    assert.deepEqual(events.map((e) => e.points), phase === "orbit" ? [1, 1] : [0, 1]);
+  }
+});
+
+test("a comet that has just been caught cannot be let go by the same tap", () => {
+  const game = createGame({ seed: 5 });
+  run(game, 10, (g, seen) => {
+    if (g.at === 0 && shouldRelease(g, 0)) release(g);
+    return !seen.length;
+  });
+  assert.equal(release(game), false);
+  run(game, 0.2);
+  assert.equal(release(game), true);
+});
+
+test("nothing can be let go twice, or after the comet is lost", () => {
+  const game = createGame({ seed: 5 });
+  assert.equal(release(game), true);
+  assert.equal(release(game), false);
+  game.phase = "lost";
+  assert.equal(release(game), false);
+});
+
+test("a catch at the edge of the ring is worth one more", () => {
+  const scoreFor = (share) => {
+    const game = createGame({ seed: 5 });
+    const p = game.planets[1];
+    // Fly straight at the planet, off centre by a share of its ring.
+    game.phase = "flight";
+    Object.assign(game.comet, { x: p.x - 160, y: p.y + p.ring * share, heading: 0 });
+    game.planets.splice(2, 2, ...game.planets.slice(2).map((q) => ({ ...q, x: 9999, y: 9999 })));
+    return run(game, 3, (g, seen) => !seen.length)[0];
+  };
+  assert.deepEqual([scoreFor(0.1).graze, scoreFor(0.1).points], [false, 1]);
+  assert.deepEqual([scoreFor(1.12).graze, scoreFor(1.12).points], [true, 2]);
+});
+
+test("catching a planet further on counts the ones it skipped", () => {
+  const game = createGame({ seed: 5 });
+  const p = game.planets[2];
+  game.phase = "flight";
+  Object.assign(game.comet, { x: p.x + 130, y: p.y, heading: Math.PI });
+  const [event] = run(game, 2, (g, seen) => !seen.length);
+  assert.equal(event.skipped, 1);
+  assert.equal(event.points, 2);
+});
+
+test("a caught comet never touches the planet", () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const game = createGame({ seed });
+    run(game, 60, (g) => {
+      if (shouldRelease(g)) release(g);
+      if (g.phase === "orbit") {
+        const p = g.planets[g.at];
+        assert.ok(distance(g, p) > p.radius + 4, `seed ${seed}, planet ${g.at}`);
+      }
+    });
+  }
+});
+
+test("every planet can be reached, however far you get", () => {
+  for (const heading of [-Math.PI / 2, 0]) {
+    for (let seed = 1; seed <= 25; seed++) {
+      const game = createGame({ seed, heading });
+      run(game, 600, (g) => {
+        if (shouldRelease(g)) release(g);
+        return g.at < 80 && g.phase !== "lost";
+      });
+      assert.ok(game.at >= 80, `seed ${seed} was lost at planet ${game.at}`);
+    }
+  }
+});
+
+test("it gets harder, but only up to a point", () => {
+  assert.ok(difficulty(20).speed > difficulty(0).speed);
+  assert.ok(difficulty(20).ring < difficulty(0).ring);
+  const late = difficulty(1000);
+  // The time you have to let go stays above a tenth of a second.
+  const window = (2 * Math.asin((late.ring + 14) / late.gap)) / (late.speed / late.ring);
+  assert.ok(window > 0.1, `only ${window.toFixed(3)} seconds`);
+});

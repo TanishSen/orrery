@@ -1,0 +1,321 @@
+@font-face {
+  font-family: Cormorant;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../fonts/cormorant-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: Cormorant;
+  font-weight: 500;
+  font-style: italic;
+  font-display: swap;
+  src: url("../fonts/cormorant-latin-500-italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: Jost;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/jost-latin-wght-normal.woff2") format("woff2");
+}
+
+:root {
+  --ink: #031624;
+  --prussian: #083049;
+  --ivory: #f4eedd;
+  --mist: #b9d0dc;
+  --brass: #e9bc68;
+  --brass-light: #f7d795;
+  --edge: max(24px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --settle: cubic-bezier(0.2, 0.8, 0.2, 1);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  background: var(--prussian);
+  color: var(--ivory);
+  font: 400 18px/1.5 Jost, system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+#veil {
+  position: fixed;
+  inset: 0;
+  background: var(--prussian);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Words */
+
+h1,
+.number,
+#score {
+  font-family: Cormorant, "Iowan Old Style", Georgia, serif;
+  font-weight: 500;
+  font-variant-numeric: lining-nums tabular-nums;
+  line-height: 0.9;
+  letter-spacing: -0.03em;
+}
+
+h1 {
+  font-size: clamp(88px, 13.5vw, 208px);
+  margin: 0 0 0.12em -0.05em;
+}
+
+.number {
+  font-size: clamp(104px, 15vw, 232px);
+  margin-left: -0.03em;
+}
+
+.words,
+.pause {
+  position: fixed;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 240ms ease-out,
+    transform 240ms ease-out,
+    visibility 0s 240ms;
+  transform: translateY(8px);
+}
+
+.words {
+  left: var(--edge);
+  right: var(--edge);
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  display: grid;
+  justify-items: start;
+  gap: 18px;
+  pointer-events: none;
+}
+
+.words button,
+.pause button {
+  pointer-events: auto;
+}
+
+.words p:not(.number) {
+  max-width: 24em;
+  text-wrap: pretty;
+}
+
+.words .small {
+  font-size: 15px;
+  color: var(--mist);
+}
+
+#verdict {
+  font-size: 20px;
+}
+
+[data-mode="title"] .title,
+[data-mode="over"] .over,
+[data-paused] .pause {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    opacity 520ms ease-out,
+    transform 640ms var(--settle),
+    visibility 0s;
+}
+
+.pause {
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 28px;
+  background: rgb(3 22 36 / 0.72);
+}
+
+.pause .number {
+  font-size: clamp(64px, 9vw, 120px);
+  margin: 0;
+}
+
+#score {
+  position: fixed;
+  top: calc(26px + env(safe-area-inset-top));
+  left: var(--edge);
+  font-size: clamp(64px, 8vw, 104px);
+  transform-origin: 0 60%;
+  pointer-events: none;
+  transition: opacity 240ms ease-out;
+}
+
+html:not([data-mode="play"]) #score {
+  opacity: 0;
+}
+
+/* Controls */
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+
+.brass {
+  min-height: 56px;
+  padding: 0 38px;
+  border-radius: 28px;
+  font-size: 19px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--brass);
+  transition:
+    background-color 160ms ease-out,
+    transform 160ms ease-out;
+}
+
+.brass:active {
+  transform: scale(0.97);
+}
+
+.plain {
+  position: fixed;
+  top: calc(18px + env(safe-area-inset-top));
+  right: calc(var(--edge) - 12px);
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 16px;
+  color: var(--mist);
+  background: none;
+  transition: color 160ms ease-out;
+}
+
+footer {
+  position: fixed;
+  left: calc(var(--edge) - 8px);
+  right: calc(var(--edge) - 8px);
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  display: flex;
+  gap: 12px;
+  font-size: 16px;
+  transition:
+    opacity 240ms ease-out,
+    visibility 0s 240ms;
+}
+
+[data-mode="play"] footer {
+  opacity: 0;
+  visibility: hidden;
+}
+
+footer a {
+  display: grid;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--mist);
+  text-underline-offset: 0.25em;
+  text-decoration-thickness: 1px;
+  text-decoration-color: rgb(185 208 220 / 0.45);
+  transition: color 160ms ease-out;
+}
+
+@media (hover: hover) {
+  .brass:hover {
+    background: var(--brass-light);
+  }
+  .plain:hover,
+  footer a:hover {
+    color: var(--ivory);
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--ivory);
+  outline-offset: 3px;
+}
+
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.noscript {
+  position: fixed;
+  top: var(--edge);
+  left: var(--edge);
+}
+
+.over #verdict {
+  max-width: 42vw;
+}
+
+/* Beside the planets on a wide screen, below them on a tall one */
+
+@media (min-aspect-ratio: 21 / 20) {
+  .words {
+    right: auto;
+    width: min(40vw, 620px);
+    left: max(var(--edge), 5vw);
+    bottom: auto;
+    top: 50%;
+    transform: translateY(calc(-50% + 8px));
+  }
+  [data-mode="title"] .title,
+  [data-mode="over"] .over {
+    transform: translateY(-50%);
+  }
+  #score {
+    left: max(var(--edge), 3vw);
+  }
+  footer {
+    left: calc(max(var(--edge), 5vw) - 8px);
+  }
+}
+
+@media (max-height: 460px) {
+  h1,
+  .number {
+    font-size: 84px;
+  }
+  .words {
+    gap: 10px;
+  }
+  .words .small {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .words,
+  .pause,
+  [data-mode="title"] .title,
+  [data-mode="over"] .over,
+  [data-paused] .pause {
+    transition: none;
+  }
+}

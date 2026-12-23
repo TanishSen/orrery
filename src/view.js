@@ -1,0 +1,556 @@
+// Draws the chart: an engraved sky, stone planets on graduated rings, one comet.
+
+import { TURNS, aim } from "./engine.js";
+import { Sphere } from "./sphere.js";
+import { STONES } from "./stones.js";
+
+const TAU = Math.PI * 2;
+const TICKS = 72;
+const TRAIL = 0.62; // seconds of light behind the comet
+const line = (alpha) => `rgba(176, 208, 224, ${alpha})`;
+const brass = (alpha) => `rgba(233, 188, 104, ${alpha})`;
+
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+const ease = (t) => 1 - (1 - t) ** 3;
+
+export class View {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d", { alpha: false });
+    this.still = false; // set when the visitor has asked for less motion
+    this.time = 0;
+    this.camera = null;
+    this.stars = makeStars();
+    this.glow = makeGlow();
+    this.reset();
+    this.resize();
+  }
+
+  // Forget the last game's planets, route and light.
+  reset() {
+    this.dress = [];
+    this.trail = [];
+    this.clearRoute();
+    this.notes = [];
+    this.lostFor = 0;
+  }
+
+  clearRoute() {
+    this.route = [];
+    this.leg = null;
+  }
+
+  resize() {
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+    this.wide = this.width > this.height * 1.05;
+    this.scale = this.wide
+      ? clamp(Math.min(this.width / 700, this.height / 520), 0.5, 1.6)
+      : clamp(Math.min(this.width / 450, this.height / 640), 0.5, 1.6);
+    this.sky = makeSky(this.canvas.width, this.canvas.height);
+    for (const d of this.dress) d.sphere = null;
+    this.camera = null;
+  }
+
+  // Each planet gets a stone, never the same as the two before it.
+  dressPlanets(game) {
+    while (this.dress.length < game.planets.length) {
+      const p = game.planets[this.dress.length];
+      const recent = this.dress.slice(-2).map((d) => d.stone);
+      const choice = STONES.map((_, i) => i).filter((i) => !recent.includes(i));
+      const stone = choice[Math.floor(p.look * choice.length)];
+      const extra = (p.look * 97) % 1;
+      this.dress.push({
+        stone,
+        sphere: null,
+        alpha: this.dress.length < 2 ? 1 : 0,
+        pulse: 1,
+        spin: p.look * 7,
+        rate: (0.03 + 0.02 * ((p.look * 31) % 1)) * (p.look < 0.8 ? 1 : -1),
+        tilt: ((p.look * 53) % 1) * 0.9 - 0.45,
+        band: extra < 0.24,
+        moon: extra > 0.24 && extra < 0.52,
+      });
+    }
+  }
+
+  // Follow the comet and remember where it has been.
+  track(game, dt) {
+    const { comet } = game;
+    this.trail.push({ x: comet.x, y: comet.y, t: this.time });
+    while (this.trail.length && this.time - this.trail[0].t > TRAIL) this.trail.shift();
+    if (game.phase === "flight" && this.leg?.from !== game.at) {
+      this.route.push((this.leg = { from: game.at, points: [] }));
+      if (game.demo && this.route.length > 3) this.route.shift();
+    }
+    // Keep drawing for a moment after a catch, until the line meets the ring.
+    const p = game.planets[game.at];
+    const off = Math.abs(Math.hypot(comet.x - p.x, comet.y - p.y) - p.ring);
+    const landing = game.phase === "orbit" && this.leg?.from < game.at && !this.leg.done;
+    if (landing && off < 1.5) this.leg.done = true;
+    if (this.leg && (landing || game.phase === "flight")) this.leg.points.push(comet.x, comet.y);
+    if (game.phase === "lost") this.lostFor += dt;
+  }
+
+  caught(event, index) {
+    const d = this.dress[index];
+    d.pulse = 0;
+    const text = event.skipped ? "Leap" : event.graze ? "Graze" : "";
+    if (text && event.points > 1) {
+      const p = event.planet;
+      this.notes.push({ text: `${text} +${event.points - 1}`, planet: p, t: 0 });
+    }
+  }
+
+  // Where the action sits: beside the words, or the whole screen while playing.
+  aimCamera(game, mode, dt) {
+    const { width: w, height: h, wide } = this;
+    const words = mode !== "play";
+    let box = { x: 0, y: 0, w, h };
+    if (words && wide) box = { x: w * 0.4, y: 0, w: w * 0.6, h };
+    else if (mode === "title") box = { x: 0, y: 0, w, h: h * 0.6 };
+    else if (mode === "over") box = { x: w * 0.46, y: 60, w: w * 0.54, h: h - 130 };
+
+    let x;
+    let y;
+    let s;
+    if (mode === "over") {
+      let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+      const first = Math.min(game.at, Math.max(game.from, game.at - 24));
+      for (const p of game.planets.slice(first, game.at + 1)) {
+        const r = p.ring + 40;
+        x0 = Math.min(x0, p.x - r);
+        x1 = Math.max(x1, p.x + r);
+        y0 = Math.min(y0, p.y - r);
+        y1 = Math.max(y1, p.y + r);
+      }
+      x = (x0 + x1) / 2;
+      y = (y0 + y1) / 2;
+      s = clamp(Math.min((box.w * 0.9) / (x1 - x0), (box.h * 0.84) / (y1 - y0)), 0.09, this.scale);
+    } else {
+      const a = game.planets[game.at];
+      const b = game.planets[game.at + 1];
+      x = (a.homeX + b.homeX) / 2;
+      y = (a.homeY + b.homeY) / 2;
+      s = words ? Math.min(this.scale, box.w / 560, box.h / 520) : this.scale;
+    }
+
+    const goal = [x, y, Math.log(s), box.x + box.w / 2, box.y + box.h / 2];
+    if (!this.camera) this.camera = { at: goal.slice(), speed: goal.map(() => 0) };
+    const { at, speed } = this.camera;
+    const k = mode === "over" ? 2.6 : 4.2;
+    for (let i = 0; i < goal.length; i++) {
+      speed[i] += ((goal[i] - at[i]) * k * k - 2 * k * speed[i]) * dt;
+      at[i] += speed[i] * dt;
+    }
+    if (this.still && mode === "over") this.camera = { at: goal, speed: goal.map(() => 0) };
+  }
+
+  draw(game, mode, dt) {
+    this.time += dt;
+    this.dressPlanets(game);
+    this.aimCamera(game, mode, dt);
+    const { ctx, dpr } = this;
+    const [cx, cy, logScale, ax, ay] = this.camera.at;
+    const s = Math.exp(logScale);
+    this.s = s;
+    this.left = cx - ax / s;
+    this.top = cy - ay / s;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(this.sky, 0, 0);
+    this.drawStars();
+
+    ctx.setTransform(dpr * s, 0, 0, dpr * s, -this.left * dpr * s, -this.top * dpr * s);
+    this.drawCompass(game, mode);
+    this.drawRoute(game, mode);
+    for (let i = 0; i < game.planets.length; i++) this.drawPlanet(game, i, mode, dt);
+    if (mode === "play" && game.at - game.from < 3) this.drawAim(game);
+    this.drawComet(game);
+    this.drawNotes(dt);
+  }
+
+  seen(p, reach) {
+    const pad = reach * this.s;
+    const x = (p.x - this.left) * this.s;
+    const y = (p.y - this.top) * this.s;
+    return x > -pad && y > -pad && x < this.width + pad && y < this.height + pad;
+  }
+
+  drawStars() {
+    const { ctx, dpr, width, height } = this;
+    const across = 900;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const star of this.stars) {
+      const x = mod(star.x - this.left * star.depth, across);
+      const y = mod(star.y - this.top * star.depth, across);
+      const blink = this.still ? 1 : 0.72 + 0.28 * Math.sin(this.time * star.rate + star.x);
+      ctx.fillStyle = line(star.alpha * blink);
+      for (let px = x; px < width + 6; px += across) {
+        for (let py = y; py < height + 6; py += across) {
+          if (star.points) drawSpark(ctx, px, py, star.size * (0.85 + 0.15 * blink));
+          else ctx.fillRect(px, py, star.size, star.size);
+        }
+      }
+    }
+  }
+
+  // The faint construction lines: a circle through each neighbour, and an arm
+  // from planet to planet.
+  drawCompass(game, mode) {
+    const { ctx, s } = this;
+    const fade = mode === "over" ? 0.5 : 1;
+    const turn = this.still ? 0 : this.time * 0.012;
+    for (let i = Math.max(0, game.at - 2); i < game.planets.length - 1; i++) {
+      const p = game.planets[i];
+      const q = game.planets[i + 1];
+      const near = this.dress[i].alpha * this.dress[Math.min(i + 1, this.dress.length - 1)].alpha;
+      const alpha = near * fade * (i < game.at ? 0.5 : 1);
+      if (alpha < 0.02) continue;
+      const gap = Math.hypot(q.homeX - p.homeX, q.homeY - p.homeY);
+      ctx.strokeStyle = line(0.13 * alpha);
+      ctx.lineWidth = 1 / s;
+      circle(ctx, p.homeX, p.homeY, gap);
+      ctx.lineWidth = 9;
+      ctx.setLineDash([1 / s, (gap * TAU) / 180 - 1 / s]);
+      ctx.lineDashOffset = turn * gap * (i % 2 ? 1 : -1);
+      circle(ctx, p.homeX, p.homeY, gap + 6);
+      ctx.setLineDash([]);
+      ctx.lineWidth = 1 / s;
+      ctx.strokeStyle = line(0.2 * alpha);
+      ctx.beginPath();
+      ctx.moveTo(p.homeX, p.homeY);
+      ctx.lineTo(q.homeX, q.homeY);
+      ctx.stroke();
+    }
+  }
+
+  // The way the comet has come, left on the chart as an engraved line.
+  drawRoute(game, mode) {
+    const { ctx, s } = this;
+    ctx.lineWidth = 1.4 / s;
+    ctx.lineJoin = "round";
+    for (const leg of this.route) {
+      if (leg.from < game.at - (mode === "title" ? 1 : 40)) continue;
+      const { points } = leg;
+      const last = leg === this.route.at(-1) && game.phase === "lost";
+      ctx.strokeStyle = brass(last ? 0.35 : mode === "over" ? 0.95 : 0.55);
+      ctx.beginPath();
+      for (let i = 0; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+      ctx.stroke();
+    }
+  }
+
+  drawPlanet(game, i, mode, dt) {
+    const { ctx, s } = this;
+    const p = game.planets[i];
+    const d = this.dress[i];
+    const ahead = i - game.at;
+    let goal = ahead <= 1 ? 1 : ahead === 2 ? 0.45 : 0;
+    if (mode === "over") goal = ahead > 0 || i < game.from ? 0 : 1;
+    if (mode === "title" && ahead < 0) goal = 0; // keep the space behind the words clear
+    d.alpha += (goal - d.alpha) * (1 - Math.exp(-4 * dt));
+    d.pulse = Math.min(1, d.pulse + dt / 0.9);
+    // Planets left behind only need their last picture, for the chart at the end.
+    // The demo has no chart, so it lets them go.
+    if (ahead < -2 && mode === "title") d.sphere = null;
+    else if (ahead < -2) d.sphere?.settle();
+    if (d.alpha < 0.01 || !this.seen(p, p.ring + 60)) return;
+
+    ctx.globalAlpha = d.alpha;
+    if (p.sway) this.drawRail(p);
+    if (ahead === 0 && mode !== "over") this.drawDial(game, p);
+    else this.drawRing(p, ahead, i, mode);
+    if (d.pulse < 1) {
+      ctx.strokeStyle = brass(0.8 * (1 - d.pulse) ** 2);
+      ctx.lineWidth = 1.5 / s;
+      circle(ctx, p.x, p.y, p.ring + 60 * ease(d.pulse));
+    }
+
+    if (!d.sphere) {
+      const radius = Math.round(clamp(p.radius * this.scale * this.dpr, 8, 130));
+      d.sphere = new Sphere(d.stone, radius, d.tilt);
+    }
+    if (!this.still) d.spin += d.rate * dt;
+    if (!d.sphere.ready || (Math.abs(ahead) <= 2 && !this.still)) d.sphere.draw(d.spin);
+
+    if (d.band) this.drawBand(p, d, true);
+    if (d.moon) this.drawMoon(p, d, true);
+    const size = (d.sphere.size / d.sphere.radius) * p.radius;
+    if (d.sphere.ready) ctx.drawImage(d.sphere.canvas, p.x - size / 2, p.y - size / 2, size, size);
+    if (d.band) this.drawBand(p, d, false);
+    if (d.moon) this.drawMoon(p, d, false);
+
+    if (mode !== "over" && ahead >= 0) {
+      ctx.fillStyle = line(ahead === 0 ? 0.6 : 0.85);
+      ctx.font = `italic 500 ${21 / Math.max(1, s * 0.85)}px Cormorant, serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(STONES[d.stone].name, p.x, p.y + p.ring + 40);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawRing(p, ahead, i, mode) {
+    const { ctx, s } = this;
+    const past = ahead < 0 || mode === "over";
+    if (!past) {
+      ctx.fillStyle = line(0.045);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.ring, 0, TAU);
+      ctx.fill();
+    }
+    ctx.lineWidth = 1.2 / s;
+    ctx.strokeStyle = past ? brass(mode === "over" ? 0.7 : 0.42) : line(0.62);
+    circle(ctx, p.x, p.y, p.ring);
+    if (past) return;
+    const spin = this.still ? 0 : this.time * 0.09 * (i % 2 ? 1 : -1);
+    ctx.lineWidth = 1 / s;
+    ctx.strokeStyle = line(0.42);
+    ctx.beginPath();
+    for (let k = 0; k < TICKS; k++) {
+      const a = (k / TICKS) * TAU + spin;
+      tick(ctx, p, a, p.ring + 7, k % 6 ? 5 : 9);
+    }
+    ctx.stroke();
+  }
+
+  // The current ring is a dial with three turns on it. The comet wears each
+  // mark down as it passes.
+  drawDial(game, p) {
+    const { ctx, s } = this;
+    const endless = game.at <= game.from || game.demo;
+    ctx.lineWidth = 1.2 / s;
+    ctx.strokeStyle = brass(0.5);
+    circle(ctx, p.x, p.y, p.ring);
+    ctx.lineWidth = 1.5 / s;
+    ctx.strokeStyle = brass(0.95);
+    ctx.beginPath();
+    for (let k = 0; k < TICKS; k++) {
+      const a = (k / TICKS) * TAU;
+      let left = TURNS;
+      if (!endless) {
+        const behind = game.swept - mod((a - game.sweptFrom) * game.turn, TAU);
+        if (behind > 0) {
+          const passes = behind / TAU;
+          left = TURNS - Math.floor(passes) - Math.min(1, (passes % 1) * 7);
+        }
+      }
+      if (left <= 0.02) continue;
+      tick(ctx, p, a, p.ring + 7, (k % 6 ? 3.4 : 5.2) * left);
+    }
+    ctx.stroke();
+  }
+
+  drawRail(p) {
+    const { ctx, s } = this;
+    ctx.strokeStyle = line(0.35);
+    ctx.lineWidth = 1 / s;
+    const reach = p.sway + p.ring;
+    ctx.beginPath();
+    ctx.moveTo(p.homeX - p.swayX * reach, p.homeY - p.swayY * reach);
+    ctx.lineTo(p.homeX + p.swayX * reach, p.homeY + p.swayY * reach);
+    ctx.stroke();
+  }
+
+  drawBand(p, d, back) {
+    const { ctx, s } = this;
+    const [from, to] = back ? [Math.PI, TAU] : [0, Math.PI];
+    for (const [size, alpha, wide] of [[1.42, 0.55, 1.2], [1.56, 0.95, 2.4], [1.7, 0.5, 1.2]]) {
+      ctx.strokeStyle = brass(alpha * (back ? 0.55 : 1));
+      ctx.lineWidth = wide / Math.max(s, 0.7);
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, p.radius * size, p.radius * size * 0.26, d.tilt, from, to);
+      ctx.stroke();
+    }
+  }
+
+  drawMoon(p, d, back) {
+    const a = this.still ? 0.6 : this.time * 0.9 + d.spin * 9;
+    if (Math.sin(a) < 0 !== back) return;
+    const { ctx } = this;
+    const far = p.radius * 1.5;
+    const u = Math.cos(a) * far;
+    const v = Math.sin(a) * far * 0.3;
+    const x = p.x + u * Math.cos(d.tilt) - v * Math.sin(d.tilt);
+    const y = p.y + u * Math.sin(d.tilt) + v * Math.cos(d.tilt);
+    const r = p.radius * 0.13;
+    const shade = ctx.createRadialGradient(x - r * 0.4, y - r * 0.5, r * 0.1, x, y, r);
+    shade.addColorStop(0, "#fff6df");
+    shade.addColorStop(0.5, "#cbbf9f");
+    shade.addColorStop(1, "#3c4a55");
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.fill();
+  }
+
+  // For the first few planets, show where the comet would go.
+  drawAim(game) {
+    if (game.phase !== "orbit") return;
+    const { ctx, s } = this;
+    const { x, y, heading } = game.comet;
+    const good = aim(game) < 1.05;
+    const next = game.planets[game.at + 1];
+    const reach = good ? Math.hypot(next.x - x, next.y - y) - next.ring * 0.9 : 96;
+    ctx.strokeStyle = good ? brass(1) : line(0.5);
+    ctx.lineWidth = (good ? 2.4 : 1.6) / s;
+    ctx.lineCap = "round";
+    ctx.setLineDash([0.1, 9]);
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(heading) * 16, y + Math.sin(heading) * 16);
+    ctx.lineTo(x + Math.cos(heading) * reach, y + Math.sin(heading) * reach);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineCap = "butt";
+  }
+
+  drawComet(game) {
+    const { ctx, trail, s } = this;
+    const fade = clamp(1 - this.lostFor / 1.1, 0, 1);
+    if (!fade) return;
+    const small = 1 / Math.max(0.8, Math.min(1, s));
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    // Many faint strokes, each a little shorter and wider than the last, so the
+    // light tapers without a seam.
+    const layers = 16;
+    ctx.strokeStyle = `rgba(255, 205, 120, ${0.085 * fade})`;
+    for (let k = 0; k < layers; k++) {
+      const share = k / layers;
+      const from = trail.findIndex((q) => (this.time - q.t) / TRAIL < 1 - share);
+      if (from < 0 || trail.length - from < 2) break;
+      ctx.lineWidth = (0.8 + 7.4 * share * share) * small;
+      ctx.beginPath();
+      for (let i = from; i < trail.length; i++) ctx.lineTo(trail[i].x, trail[i].y);
+      ctx.stroke();
+    }
+    ctx.lineCap = "butt";
+    const { x, y } = game.comet;
+    ctx.globalAlpha = fade;
+    const size = 62 * small;
+    ctx.drawImage(this.glow, x - size / 2, y - size / 2, size, size);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#fff4d6";
+    ctx.beginPath();
+    ctx.arc(x, y, 4.6 * small, 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  drawNotes(dt) {
+    const { ctx } = this;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "italic 500 30px Cormorant, serif";
+    for (const note of this.notes) {
+      note.t += dt / 1.3;
+      const { planet } = note;
+      ctx.fillStyle = `rgba(255, 226, 160, ${clamp((1 - note.t) * 2.2, 0, 1)})`;
+      ctx.fillText(note.text, planet.x, planet.y - planet.ring - 36 - 16 * ease(clamp(note.t, 0, 1)));
+    }
+    this.notes = this.notes.filter((note) => note.t < 1);
+  }
+}
+
+const mod = (a, n) => ((a % n) + n) % n;
+
+function circle(ctx, x, y, r) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  ctx.stroke();
+}
+
+function tick(ctx, p, angle, from, length) {
+  const x = Math.cos(angle);
+  const y = Math.sin(angle);
+  ctx.moveTo(p.x + x * from, p.y + y * from);
+  ctx.lineTo(p.x + x * (from + length), p.y + y * (from + length));
+}
+
+function drawSpark(ctx, x, y, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const d = i % 2 ? r * 0.2 : r;
+    ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+  }
+  ctx.fill();
+}
+
+function makeStars() {
+  const stars = [];
+  let a = 11;
+  const next = () => (a = (a * 48271) % 2147483647) / 2147483647;
+  for (let i = 0; i < 120; i++) {
+    stars.push({
+      x: next() * 900,
+      y: next() * 900,
+      depth: i % 3 ? 0.12 : 0.26,
+      size: 0.8 + next() * 1.1,
+      alpha: 0.22 + next() * 0.4,
+      rate: 0.5 + next() * 1.6,
+    });
+  }
+  for (let i = 0; i < 9; i++) {
+    stars.push({
+      x: next() * 900,
+      y: next() * 900,
+      depth: 0.26,
+      size: 5 + next() * 4,
+      alpha: 0.6,
+      rate: 0.4 + next(),
+      points: true,
+    });
+  }
+  return stars;
+}
+
+function makeGlow() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  const light = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  light.addColorStop(0, "rgba(255, 220, 150, 0.85)");
+  light.addColorStop(0.16, "rgba(255, 200, 110, 0.38)");
+  light.addColorStop(0.5, "rgba(255, 180, 80, 0.08)");
+  light.addColorStop(1, "rgba(255, 170, 60, 0)");
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, 128, 128);
+  return canvas;
+}
+
+// Prussian blue, lighter where the light comes from, with a fine grain so the
+// gradient never shows steps.
+function makeSky(width, height) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  const reach = Math.hypot(width, height);
+  const light = ctx.createRadialGradient(width * 0.42, height * 0.34, 0, width * 0.42, height * 0.34, reach * 0.72);
+  light.addColorStop(0, "#0d4163");
+  light.addColorStop(0.45, "#083049");
+  light.addColorStop(1, "#031624");
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, width, height);
+
+  const grain = document.createElement("canvas");
+  grain.width = grain.height = 192;
+  const g = grain.getContext("2d");
+  const image = g.createImageData(192, 192);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const v = Math.random() * 255;
+    image.data[i] = image.data[i + 1] = image.data[i + 2] = v;
+    image.data[i + 3] = 11;
+  }
+  g.putImageData(image, 0, 0);
+  ctx.fillStyle = ctx.createPattern(grain, "repeat");
+  ctx.fillRect(0, 0, width, height);
+  return canvas;
+}

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" data-mode="title">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Orrery, a one-tap game by Tanish Sen</title>
+    <meta name="description" content="Let the comet go at the right moment and the next planet will catch it. A one-tap game that runs in your browser." />
+    <meta name="theme-color" content="#083049" />
+    <link rel="canonical" href="https://www.tanishsen.com/orrery" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Orrery" />
+    <meta property="og:description" content="Let the comet go at the right moment and the next planet will catch it." />
+    <meta property="og:url" content="https://www.tanishsen.com/orrery" />
+    <meta property="og:image" content="https://www.tanishsen.com/orrery/assets/share.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/cormorant-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="css/style.css" />
+    <script type="module" src="src/main.js"></script>
+  </head>
+  <body>
+    <canvas id="sky" role="img" aria-label="A comet circling a planet, with the next planet ahead of it"></canvas>
+    <div id="veil" aria-hidden="true"></div>
+
+    <output id="score" aria-hidden="true">0</output>
+    <button id="sound" class="plain" type="button" aria-pressed="false">Sound off</button>
+
+    <main>
+      <section class="words title" aria-labelledby="name">
+        <h1 id="name">Orrery</h1>
+        <p>Let the comet go at the right moment and the next planet will catch it.</p>
+        <button id="play" class="brass" type="button">Play</button>
+        <p class="small">Tap, click or press space. Each ring lasts three turns.</p>
+      </section>
+
+      <section class="words over" aria-label="Game over">
+        <p id="final" class="number">0</p>
+        <p id="verdict"></p>
+        <button id="again" class="brass" type="button">Fly again</button>
+      </section>
+
+      <section class="pause" aria-label="Paused">
+        <p class="number">Paused</p>
+        <button id="resume" class="brass" type="button">Carry on</button>
+      </section>
+    </main>
+
+    <footer>
+      <a href="https://www.tanishsen.com">Made by Tanish Sen</a>
+      <a href="https://github.com/TanishSen/orrery">Code</a>
+    </footer>
+    <p id="say" class="unseen" role="status"></p>
+    <noscript><p class="noscript">Orrery needs JavaScript to run.</p></noscript>
+  </body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "name": "orrery",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A one-tap game about a comet and the planets that catch it",
+  "scripts": {
+    "start": "python3 -m http.server 4173 --bind 127.0.0.1",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "playwright test --project desktop",
+    "preview": "node scripts/preview.js"
+  },
+  "files": [
+    "index.html",
+    "src",
+    "css",
+    "fonts",
+    "assets"
+  ],
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

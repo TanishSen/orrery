@@ -28,7 +28,7 @@ It is plain JavaScript on a canvas, with no framework and no build step.
 | [`src/sound.js`](src/sound.js) | Makes the chimes. Sound is off until you turn it on. |
 
 - **It can always be won.** A test plays 50 games up to planet 80 and checks that every planet can be reached.
-- **It respects your settings.** If your device asks for less motion, the planets and sky stop turning and the demo behind the title stops flying.
+- **It respects your settings.** If your device asks for less motion, the planets and sky stop turning and the demo behind the title holds still.
 - **It keeps to itself.** Your best score stays on your device. There are no trackers and no accounts.
 
 ## Run it
