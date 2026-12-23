@@ -277,7 +277,8 @@ export class View {
         const x = f.x + line[i][0] * f.half;
         const y = f.y + line[i][1] * f.half;
         const hidden = spots.some((p) => (p.x - x) ** 2 + (p.y - y) ** 2 < p.ring ** 2);
-        if (!hidden) down ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        if (down && !hidden) ctx.lineTo(x, y);
+        else if (!hidden) ctx.moveTo(x, y);
         down = !hidden;
       }
     }

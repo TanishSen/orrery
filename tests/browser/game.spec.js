@@ -63,7 +63,7 @@ test("the planets stay clear of the title on a short phone", async ({ page }) =>
 
 test("play, score, lose, and play again", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await playTo(page, 3);
   await expect(page.locator("#score")).toHaveText(/^[3-9]$/);
 
@@ -81,7 +81,7 @@ test("play, score, lose, and play again", async ({ page }) => {
 test("the best score is still there after a reload", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("orrery.best", "12"));
   await page.goto("/");
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await playTo(page, 2);
   await loseComet(page);
   await expect(page.locator("#best")).toHaveText("Your best is 12.");
@@ -89,7 +89,7 @@ test("the best score is still there after a reload", async ({ page }) => {
 
 test("escape pauses, and nothing moves until you carry on", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.keyboard.press("Escape");
   const time = () => page.evaluate(() => globalThis.orrery.game.time);
   const before = await time();
@@ -119,14 +119,14 @@ test("the title holds still for people who ask for less motion, and play still w
   await page.goto("/");
   await page.waitForTimeout(500);
   expect(await state()).toEqual([0, true]);
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await playTo(page, 1);
   await expect(page.locator("#score")).toHaveText(/^[12]$/);
 });
 
 test("a pause just after losing the comet holds the score back", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await loseComet(page);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(1000);
@@ -145,7 +145,7 @@ test("the demo does not pile up planets it has left behind", async ({ page }) =>
 
 test("the planets make a figure at the end, and the comet runs round it", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await playTo(page, 4);
   await loseComet(page);
   await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();
@@ -166,7 +166,7 @@ test("the planets make a figure at the end, and the comet runs round it", async 
 test("the run it writes down can be flown again elsewhere", async ({ page }) => {
   await page.goto("/");
   await page.waitForTimeout(700);
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await playTo(page, 6);
   await loseComet(page);
   const { run, score } = await page.evaluate(() => ({ run: globalThis.orrery.run, score: globalThis.orrery.game.score }));
@@ -192,9 +192,7 @@ test("a name is asked for once, and its scores go on the board", async ({ page }
   await page.locator("#home").click();
   await expect(page.locator("html")).toHaveAttribute("data-mode", "title");
   await expect(field).toHaveValue("Asha Rao");
-  const wide = await page.locator("#board").isVisible();
-  if (!wide) await page.locator("#top").click();
-  await expect(page.locator(wide ? "#board li" : "#players li")).toContainText("Asha Rao");
+  await expect(page.locator("[data-board] li:visible")).toContainText("Asha Rao");
 
   await page.reload();
   await expect(field).toHaveValue("Asha Rao");
@@ -206,11 +204,11 @@ test("a name that won't do is explained, and typing it doesn't start the game", 
   await field.pressSequentially("a b");
   await expect(page.locator("html")).toHaveAttribute("data-mode", "title");
   await field.fill("<b>");
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.locator("#name-problem")).toHaveText("Use letters, numbers and spaces.");
   await expect(page.locator("html")).toHaveAttribute("data-mode", "title");
   await field.fill("");
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
 });
 
@@ -234,7 +232,7 @@ test("the shared board shows everybody, and a taken name can be changed", async 
   await page.goto("/");
   await expect(page.locator("#leader")).toHaveText("Ravi 31");
   await page.getByLabel("Your name, for the top players").fill("Ravi");
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await flyOnce(page);
   await expect(page.locator("#late-problem")).toHaveText("Somebody else has that name.");
 

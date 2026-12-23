@@ -118,7 +118,7 @@ function end() {
   $("final").textContent = game.score;
   $("reading").textContent = line;
   $("fact").textContent = fact;
-  $("best").textContent = record ? "Your best yet." : `Your best is ${best}.`;
+  $("best").textContent = record ? "Your best yet." : best ? `Your best is ${best}.` : "";
   $("next").textContent = next ? `${next.more === 1 ? "One more planet makes" : `${next.more} more planets make`} the ${next.name}.` : "";
   $("place").textContent = "";
   $("say").textContent = `Score ${game.score}. Your planets made the ${view.figure.name}. ${line} ${fact} ${$("best").textContent}`;
@@ -153,12 +153,14 @@ function forget() {
   $("entry").querySelector("input").value = "";
 }
 
+// Back to the title, with the top players in view.
 function home() {
   show("title");
   demo();
   veil();
   measure();
   board.load(name);
+  if (!view.boardWidth) $("players").showModal();
 }
 
 function setScore(value) {

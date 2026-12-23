@@ -33,7 +33,7 @@
         <p>Let the comet go at the right moment and the next planet will catch it.</p>
         <form id="entry" class="entry" novalidate>
           <label for="name">Your name, for the top players</label>
-          <input id="name" type="text" autocomplete="nickname" autocapitalize="words" spellcheck="false" enterkeyhint="go" aria-describedby="name-problem" />
+          <input id="name" type="text" autocomplete="nickname" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="name-problem" />
           <button id="play" class="brass" type="submit">Play</button>
           <p id="name-problem" class="problem" role="alert"></p>
         </form>
@@ -47,7 +47,7 @@
         <p class="small"><span id="best"></span> <span id="next"></span> <span id="place" role="status"></span></p>
         <form id="join" class="entry" novalidate hidden>
           <label for="late-name">Add your name to the top players</label>
-          <input id="late-name" type="text" autocomplete="nickname" autocapitalize="words" spellcheck="false" enterkeyhint="done" aria-describedby="late-problem" />
+          <input id="late-name" type="text" autocomplete="nickname" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-describedby="late-problem" />
           <button class="line" type="submit">Add</button>
           <p id="late-problem" class="problem" role="alert"></p>
         </form>

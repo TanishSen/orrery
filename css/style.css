@@ -285,7 +285,7 @@ h2 {
   border: 0;
   padding: calc(24px + env(safe-area-inset-top)) var(--edge) calc(24px + env(safe-area-inset-bottom));
   color: var(--ivory);
-  background: rgb(3 22 36 / 0.93);
+  background: rgb(3 22 36 / 0.975);
   overflow-y: auto;
 }
 
