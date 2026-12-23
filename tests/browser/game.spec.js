@@ -241,6 +241,18 @@ test("the shared board shows everybody, and a taken name can be changed", async 
   await expect(page.locator("#place")).toHaveText("Meera is number 2 of all players.");
   await expect(page.locator("#join")).toBeHidden();
   expect(sent.map((s) => s.name)).toEqual(["Ravi", "Meera"]);
+  const here = await page.evaluate(() => JSON.parse(localStorage.getItem("orrery.board")).map((p) => p.name));
+  expect(here).toEqual(["Meera"]);
   expect(sent[1].run).toEqual(sent[0].run);
   expect(sent[0].key).toMatch(/^[0-9a-f]{32}$/);
+});
+
+test("a trip too long to fly again still ends properly", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await playTo(page, 2);
+  await page.evaluate(() => (globalThis.orrery.run.releases = Array(4000).fill(1)));
+  await loseComet(page);
+  await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();
+  await expect(page.locator("#fact")).toContainText("You caught");
 });

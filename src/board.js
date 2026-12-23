@@ -68,7 +68,6 @@ export function createBoard(store) {
     // Puts a finished run on the board. Returns where the player stands, or what
     // is wrong with the name.
     async save(name, run, flight) {
-      const here = saveHere(name, flight);
       let problem = "";
       if (address) {
         try {
@@ -80,7 +79,8 @@ export function createBoard(store) {
           if (sent.status === 409 || sent.status === 422) problem = sent.error;
         } catch {}
       }
-      if (!state.shared) state = { shared: false, ...here };
+      const here = problem ? null : saveHere(name, flight);
+      if (here && !state.shared) state = { shared: false, ...here };
       draw(state, name);
       return { problem, shared: state.shared, you: problem ? null : state.you };
     },

@@ -110,7 +110,7 @@ function end() {
     best = game.score;
     store.set("best", best);
   }
-  flight = replay(run);
+  flight = replay(run) ?? tooLong();
   const { line, fact } = reading(flight, Math.random());
   const next = nextFigure(flight.planets);
   view.makeFigure(game, flight.planets);
@@ -129,6 +129,12 @@ function end() {
   endedAt = performance.now();
   show("over");
   measure();
+}
+
+// A trip of more than an hour is too long to fly again, but still gets its figure.
+function tooLong() {
+  const { score, catches, grazes } = game;
+  return { score, catches, grazes, planets: game.at - game.from + 1, leaps: 0, slipped: false, wait: 0 };
 }
 
 // Sends the run to the board and says where it put the player.
