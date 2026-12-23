@@ -170,14 +170,18 @@ window.addEventListener("blur", () => pause(true));
 window.addEventListener("resize", () => {
   const was = view.wide;
   view.resize();
+  measure();
   if (mode === "title" && was !== view.wide) demo();
 });
+const measure = () => (view.wordsTop = view.wide ? 0 : document.querySelector(".title").offsetTop);
 const calm = () => (view.still = quiet.matches);
 quiet.addEventListener("change", calm);
 
 calm();
+measure();
 loadStones();
 document.fonts?.load("italic 500 20px Cormorant");
+document.fonts?.ready.then(measure);
 demo();
 show("title");
 requestAnimationFrame(frame);

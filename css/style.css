@@ -297,6 +297,12 @@ footer a {
   }
 }
 
+@media (max-height: 620px) {
+  .words .small {
+    display: none;
+  }
+}
+
 @media (max-height: 460px) {
   h1,
   .number {
@@ -304,9 +310,6 @@ footer a {
   }
   .words {
     gap: 10px;
-  }
-  .words .small {
-    display: none;
   }
 }
 

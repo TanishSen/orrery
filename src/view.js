@@ -18,6 +18,7 @@ export class View {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: false });
     this.still = false; // set when the visitor has asked for less motion
+    this.wordsTop = 0; // where the title starts, on a tall screen
     this.time = 0;
     this.camera = null;
     this.stars = makeStars();
@@ -111,7 +112,7 @@ export class View {
     const words = mode !== "play";
     let box = { x: 0, y: 0, w, h };
     if (words && wide) box = { x: w * 0.4, y: 0, w: w * 0.6, h };
-    else if (mode === "title") box = { x: 0, y: 0, w, h: h * 0.6 };
+    else if (mode === "title") box = { x: 0, y: 0, w, h: Math.max(this.wordsTop, h * 0.2) };
     else if (mode === "over") box = { x: w * 0.46, y: 60, w: w * 0.54, h: h - 130 };
 
     let x;
@@ -135,7 +136,7 @@ export class View {
       const b = game.planets[game.at + 1];
       x = (a.homeX + b.homeX) / 2;
       y = (a.homeY + b.homeY) / 2;
-      s = words ? Math.min(this.scale, box.w / 560, box.h / 520) : this.scale;
+      s = words ? Math.min(this.scale, box.w / 560, box.h / (wide ? 520 : 610)) : this.scale;
     }
 
     const goal = [x, y, Math.log(s), box.x + box.w / 2, box.y + box.h / 2];
@@ -167,7 +168,7 @@ export class View {
 
     ctx.setTransform(dpr * s, 0, 0, dpr * s, -this.left * dpr * s, -this.top * dpr * s);
     this.drawCompass(game, mode);
-    this.drawRoute(game, mode);
+    if (mode !== "title" || this.wide) this.drawRoute(game, mode); // it would run under the words
     for (let i = 0; i < game.planets.length; i++) this.drawPlanet(game, i, mode, dt);
     if (mode === "play" && game.at - game.from < 3) this.drawAim(game);
     this.drawComet(game);
@@ -285,7 +286,7 @@ export class View {
     if (d.band) this.drawBand(p, d, false);
     if (d.moon) this.drawMoon(p, d, false);
 
-    if (mode !== "over" && ahead >= 0) {
+    if (mode !== "over" && ahead >= 0 && s > 0.45) {
       ctx.fillStyle = line(ahead === 0 ? 0.6 : 0.85);
       ctx.font = `italic 500 ${21 / Math.max(1, s * 0.85)}px Cormorant, serif`;
       ctx.textAlign = "center";
