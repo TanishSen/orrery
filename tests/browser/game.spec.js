@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { replay } from "../../src/replay.js";
 
 test.beforeEach(async ({ page }) => {
   page.on("pageerror", (error) => {
@@ -68,13 +69,13 @@ test("play, score, lose, and play again", async ({ page }) => {
 
   await loseComet(page);
   await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();
-  await expect(page.locator("#verdict")).toHaveText("Your best yet");
-  await expect(page.getByRole("status")).toContainText("Your best yet");
+  await expect(page.locator("#best")).toHaveText("Your best yet.");
+  await expect(page.locator("#say")).toContainText("Your best yet.");
 
   await page.getByRole("button", { name: "Fly again" }).click();
   await expect(page.locator("#score")).toHaveText("0");
   await loseComet(page);
-  await expect(page.locator("#verdict")).toHaveText("Let go when the dotted line turns gold.");
+  await expect(page.locator("#fact")).toHaveText("Let go when the dotted line turns gold.");
 });
 
 test("the best score is still there after a reload", async ({ page }) => {
@@ -83,7 +84,7 @@ test("the best score is still there after a reload", async ({ page }) => {
   await page.getByRole("button", { name: "Play" }).click();
   await playTo(page, 2);
   await loseComet(page);
-  await expect(page.locator("#verdict")).toHaveText("Best 12");
+  await expect(page.locator("#best")).toHaveText("Your best is 12.");
 });
 
 test("escape pauses, and nothing moves until you carry on", async ({ page }) => {
@@ -140,4 +141,108 @@ test("the demo does not pile up planets it has left behind", async ({ page }) =>
   await page.waitForTimeout(100);
   const kept = await page.evaluate(() => globalThis.orrery.view.dress.filter((d) => d.sphere).length);
   expect(kept).toBeLessThanOrEqual(6);
+});
+
+test("the planets make a figure at the end, and the comet runs round it", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Play" }).click();
+  await playTo(page, 4);
+  await loseComet(page);
+  await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();
+  await page.waitForFunction(() => globalThis.orrery.view.figure?.run > 0.2);
+
+  const { name, there, planets } = await page.evaluate(() => {
+    const { game, view } = globalThis.orrery;
+    const { first, points, name } = view.figure;
+    return { name, there: points.map((_, k) => view.spot(game, first + k).there), planets: game.at - game.from + 1 };
+  });
+  expect(there).toEqual(Array(planets).fill(1));
+  await expect(page.locator("#say")).toContainText(`Your planets made the ${name}.`);
+  await expect(page.locator("#reading")).not.toBeEmpty();
+});
+
+// The page runs in Chrome or Safari and the check runs in Node, as it does on the
+// scoreboard's server.
+test("the run it writes down can be flown again elsewhere", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Play" }).click();
+  await playTo(page, 6);
+  await loseComet(page);
+  const { run, score } = await page.evaluate(() => ({ run: globalThis.orrery.run, score: globalThis.orrery.game.score }));
+  expect(replay(run)?.score).toBe(score);
+});
+
+const flyOnce = async (page, score = 2) => {
+  await playTo(page, score);
+  await loseComet(page);
+  await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();
+};
+
+test("a name is asked for once, and its scores go on the board", async ({ page }) => {
+  await page.goto("/");
+  const field = page.getByLabel("Your name, for the top players");
+  await field.fill("  Asha   Rao ");
+  await field.press("Enter");
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
+  await flyOnce(page);
+  await expect(page.locator("#place")).toHaveText("Asha Rao is number 1 on this device.");
+  await expect(page.locator("#join")).toBeHidden();
+
+  await page.locator("#home").click();
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "title");
+  await expect(field).toHaveValue("Asha Rao");
+  const wide = await page.locator("#board").isVisible();
+  if (!wide) await page.locator("#top").click();
+  await expect(page.locator(wide ? "#board li" : "#players li")).toContainText("Asha Rao");
+
+  await page.reload();
+  await expect(field).toHaveValue("Asha Rao");
+});
+
+test("a name that won't do is explained, and typing it doesn't start the game", async ({ page }) => {
+  await page.goto("/");
+  const field = page.getByLabel("Your name, for the top players");
+  await field.pressSequentially("a b");
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "title");
+  await field.fill("<b>");
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.locator("#name-problem")).toHaveText("Use letters, numbers and spaces.");
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "title");
+  await field.fill("");
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
+});
+
+test("the shared board shows everybody, and a taken name can be changed", async ({ page }) => {
+  await page.route("/", async (route) => {
+    const page = await route.fetch();
+    const html = await page.text();
+    await route.fulfill({ response: page, body: html.replace("</head>", '<meta name="scores" content="/scores"></head>') });
+  });
+  const others = [{ name: "Ravi", score: 31, planets: 22 }];
+  const sent = [];
+  await page.route("/scores*", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { players: others } });
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    if (body.name === "Ravi") return route.fulfill({ status: 409, json: { error: "Somebody else has that name." } });
+    const { score, planets } = replay(body.run);
+    await route.fulfill({ json: { players: [...others, { name: body.name, score, planets }], you: { name: body.name, score, rank: 2 } } });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#leader")).toHaveText("Ravi 31");
+  await page.getByLabel("Your name, for the top players").fill("Ravi");
+  await page.getByRole("button", { name: "Play" }).click();
+  await flyOnce(page);
+  await expect(page.locator("#late-problem")).toHaveText("Somebody else has that name.");
+
+  await page.getByLabel("Add your name to the top players").fill("Meera");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.locator("#place")).toHaveText("Meera is number 2 of all players.");
+  await expect(page.locator("#join")).toBeHidden();
+  expect(sent.map((s) => s.name)).toEqual(["Ravi", "Meera"]);
+  expect(sent[1].run).toEqual(sent[0].run);
+  expect(sent[0].key).toMatch(/^[0-9a-f]{32}$/);
 });

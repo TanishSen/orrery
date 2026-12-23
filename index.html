@@ -25,18 +25,44 @@
     <output id="score" aria-hidden="true">0</output>
     <button id="sound" class="plain" type="button" aria-pressed="false">Sound off</button>
 
+    <button id="top" class="plain" type="button">Top players <span id="leader"></span></button>
+
     <main>
-      <section class="words title" aria-labelledby="name">
-        <h1 id="name">Orrery</h1>
+      <section class="words title" aria-labelledby="heading">
+        <h1 id="heading">Orrery</h1>
         <p>Let the comet go at the right moment and the next planet will catch it.</p>
-        <button id="play" class="brass" type="button">Play</button>
+        <form id="entry" class="entry" novalidate>
+          <label for="name">Your name, for the top players</label>
+          <input id="name" type="text" autocomplete="nickname" autocapitalize="words" spellcheck="false" enterkeyhint="go" aria-describedby="name-problem" />
+          <button id="play" class="brass" type="submit">Play</button>
+          <p id="name-problem" class="problem" role="alert"></p>
+        </form>
         <p class="small">Tap, click or press space. Each ring lasts three turns.</p>
       </section>
 
       <section class="words over" aria-label="Game over">
         <p id="final" class="number">0</p>
-        <p id="verdict"></p>
-        <button id="again" class="brass" type="button">Fly again</button>
+        <p id="reading"></p>
+        <p id="fact"></p>
+        <p class="small"><span id="best"></span> <span id="next"></span> <span id="place" role="status"></span></p>
+        <form id="join" class="entry" novalidate hidden>
+          <label for="late-name">Add your name to the top players</label>
+          <input id="late-name" type="text" autocomplete="nickname" autocapitalize="words" spellcheck="false" enterkeyhint="done" aria-describedby="late-problem" />
+          <button class="line" type="submit">Add</button>
+          <p id="late-problem" class="problem" role="alert"></p>
+        </form>
+        <div class="actions">
+          <button id="again" class="brass" type="button">Fly again</button>
+          <button id="home" class="line" type="button">Top players</button>
+        </div>
+      </section>
+
+      <section id="board" data-board aria-labelledby="board-heading">
+        <h2 id="board-heading">Top players</h2>
+        <ol></ol>
+        <p class="empty">Nobody yet. The first name here could be yours.</p>
+        <p class="you" hidden></p>
+        <p class="where" hidden>These are the best scores on this device.</p>
       </section>
 
       <section class="pause" aria-label="Paused">
@@ -44,6 +70,17 @@
         <button id="resume" class="brass" type="button">Carry on</button>
       </section>
     </main>
+
+    <dialog id="players" aria-labelledby="players-heading">
+      <div data-board>
+        <h2 id="players-heading">Top players</h2>
+        <ol></ol>
+        <p class="empty">Nobody yet. The first name here could be yours.</p>
+        <p class="you" hidden></p>
+        <p class="where" hidden>These are the best scores on this device.</p>
+      </div>
+      <form method="dialog"><button class="line">Close</button></form>
+    </dialog>
 
     <footer>
       <a href="https://www.tanishsen.com">Made by Tanish Sen</a>

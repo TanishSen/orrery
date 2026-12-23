@@ -55,6 +55,10 @@ export function createSound() {
     letGo() {
       if (on) ring(note(-12), 0.05, 0.35);
     },
+    // One soft note as each planet reaches its place in the figure.
+    landed(count) {
+      if (on) ring(note(NOTES[count % NOTES.length] - 12), 0.07, 1.6);
+    },
     lost() {
       if (!on) return;
       [7, 4, 0].forEach((n, i) => setTimeout(() => on && ring(note(n - 12), 0.13, 2.2), i * 170));
