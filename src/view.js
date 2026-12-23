@@ -112,7 +112,7 @@ export class View {
     const words = mode !== "play";
     let box = { x: 0, y: 0, w, h };
     if (words && wide) box = { x: w * 0.4, y: 0, w: w * 0.6, h };
-    else if (mode === "title") box = { x: 0, y: 0, w, h: this.wordsTop || h * 0.55 };
+    else if (mode === "title") box = { x: 0, y: 0, w, h: Math.max(this.wordsTop, h * 0.2) };
     else if (mode === "over") box = { x: w * 0.46, y: 60, w: w * 0.54, h: h - 130 };
 
     let x;
