@@ -273,7 +273,11 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
       ear.on("error", lost);
       ear.on("close", lost);
       await ear.subscribe(`${K}live`);
-      return () => ear.disconnect();
+      return () => {
+        // The connection takes a moment to close, and more could still come in.
+        ear.removeAllListeners("message");
+        ear.disconnect();
+      };
     },
 
     close: async () => void redis.disconnect(),
