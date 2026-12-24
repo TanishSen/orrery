@@ -288,11 +288,18 @@ test("a page left alone says it is paused, and goes on at a touch", async ({ pag
   const other = await newcomer(browser, baseURL);
   await play(other, "Kabir");
   await expect(word(page)).toHaveText("Paused");
-  await page.locator("h1").dispatchEvent("pointermove");
+  // Any touch does, and that one doesn't start a trip.
+  await page.locator("#sky").dispatchEvent("pointerdown", { button: 0 });
   await expect(word(page)).toHaveText("Live");
+  await expect(mode(page)).toHaveAttribute("data-mode", "title");
   await expect(names(page)).toHaveText(["Asha", "Kabir"]);
   await expect(count(page)).toHaveText("1 playing");
   await other.context().close();
+  // Moving the mouse is enough.
+  await page.clock.fastForward("11:00");
+  await expect(word(page)).toHaveText("Paused", { timeout: 20000 });
+  await page.locator("#sky").dispatchEvent("pointermove");
+  await expect(word(page)).toHaveText("Live");
 });
 
 test("sending a score by hand does nothing", async ({ page, server }) => {
@@ -399,6 +406,8 @@ test("somebody the server has already forgotten can still ask, and play on", asy
     localStorage.setItem("orrery.token", "a secret from before the server lost everything");
     localStorage.setItem("orrery.name", "Asha");
   });
+  let lines = 0;
+  await page.routeWebSocket("**/live", (ws) => (++lines === 2 ? ws.close() : ws.connectToServer())); // even if asking fails at first
   await page.goto("/");
   await expect(word(page)).toHaveText("Live");
   await forget(page);

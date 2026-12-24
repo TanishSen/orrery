@@ -495,7 +495,42 @@ test("a trip given up elsewhere isn't said to count", async () => {
   await store.drop(a.welcome.game.id);
   a.say({ t: "fly", game: a.welcome.game.id, from: 0, releases: run.releases, step: steps });
   await a.until("void");
+  await pause(150);
   assert.equal(a.got.some((m) => m.t === "over"), false);
+  assert.equal(a.got.some((m) => m.t === "live" && m.top.some((p) => p.score)), false); // nor earns a place
+});
+
+test("a trip that counted elsewhere is still said to count hours later", async () => {
+  const { url, clock, store } = await serve();
+  const a = await connect(url);
+  const { me } = await a.join("Asha");
+  const { id, seed } = a.welcome.game;
+  const { run, steps } = fly({ seed, goal: 6 });
+  a.say({ t: "start", game: id, wide: true, start: -1 });
+  await a.heard();
+  await store.finish(id, me.id, { score: 12, planets: 9, catches: 8, grazes: 0, leaps: 0 });
+  clock.skip(119.5 * 60 * 1000);
+  a.say({ t: "fly", game: id, from: 0, releases: run.releases, step: steps });
+  assert.equal((await a.until("over")).score, 12);
+  // And the next one can be flown as usual.
+  const { next } = await a.until("over");
+  const { score } = await a.play(clock, next);
+  assert.equal((await a.until((m) => m.t === "over" && m.game === next.id)).score, score);
+});
+
+test("everybody hears once that somebody reached 25, however often they do", async () => {
+  const { url, clock } = await serve({ limits: { visits: 1000, joins: 1000, burst: 1000 } });
+  const [a, watcher] = await Promise.all([connect(url), connect(url)]);
+  await a.join("Asha");
+  let game = a.welcome.game;
+  for (let i = 0; i < 2; i++) {
+    const { id } = game;
+    await a.play(clock, game, { goal: 27 });
+    game = (await a.until((m) => m.t === "over" && m.game === id)).next;
+  }
+  await pause(100);
+  const marks = watcher.got.flatMap((m) => m.news ?? []).filter((n) => n.kind === "mark" && n.score === 25);
+  assert.equal(marks.length, 1);
 });
 
 test("somebody whose name was taken away is signed out, even if nobody said so", async () => {

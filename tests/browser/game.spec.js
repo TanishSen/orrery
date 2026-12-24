@@ -184,10 +184,11 @@ test("nothing covers the score, the sound or the end of a trip", async ({ page, 
   await play(page);
   for (const [i, [width, height]] of SIZES.entries()) {
     // On to another planet now and then, or the trip ends while we are looking.
-    if (i % 3 === 0) await playTo(page, 1 + i / 3);
+    if (i % 3 === 0) await playTo(page, 1 + (await page.evaluate(() => globalThis.orrery.game.score)));
     await page.evaluate(() => (document.getElementById("score").textContent = "118"));
     await page.setViewportSize({ width, height });
     await settled(page, ["#live", "#score", "#sound"], `playing at ${width}x${height}`);
+    await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
   }
   await loseComet(page);
   await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();

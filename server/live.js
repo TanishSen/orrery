@@ -337,7 +337,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
       trip.releases = begun.releases;
       if (!(await flyOn(trip, begun.step))) return giveUp(conn, "That trip could not be checked.");
       conn.trip = trip;
-      conn.marks = Math.floor(trip.game.score / MILESTONE); // noted when it was scored
+      conn.marks = Math.max(conn.marks, Math.floor(trip.game.score / MILESTONE)); // that was said when it was scored
       conn.flownAt = conn.busyAt = now();
       conn.resting = false;
       if (trip.result) return finish(conn, trip);
@@ -351,7 +351,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
       if (!trip || conn.game.id !== game) return;
       if (!whole(from, MOST_RELEASES) || !whole(step, Number.MAX_SAFE_INTEGER) || !Array.isArray(releases)) return conn.strike();
       if (step > HOUR) return giveUp(conn, "That trip was too long to check.");
-      if (now() - conn.game.begun > LIFE) return giveUp(conn, "That trip was open for too long.");
+      if (now() - conn.game.begun > LIFE) return (await ended(conn)) || giveUp(conn, "That trip was open for too long.");
       const known = trip.releases.length;
       if (from > known) return conn.send({ t: "again", game });
       const more = releases.slice(known - from);
@@ -376,9 +376,9 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
       if (conn.trip !== trip) return; // it goes on over another connection
       if (!flown) return giveUp(conn, "That trip could not be checked.");
       if (more.length) conn.flownAt = conn.busyAt = now();
+      if (trip.result) return finish(conn, trip);
       const { score } = trip.game;
       if (score > before) scored(conn, score);
-      if (trip.result) return finish(conn, trip);
       if (score > before || more.length) sit(conn);
     },
 
@@ -407,15 +407,17 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
   }
 
   async function finish(conn, trip) {
-    const { id } = conn.game;
-    conn.trip = null;
+    const { score } = trip.result;
     conn.flown = conn.resting = true;
-    sit(conn);
-    await flush(); // so that today's place is right
-    const me = await store.finish(id, conn.player.id, trip.result);
+    // The trip may have ended or been given up on another connection. So it is written
+    // down before anybody sees the score, and today's place is known after that.
+    const me = await store.finish(conn.game.id, conn.player.id, trip.result);
     if (!me) return (await ended(conn)) || giveUp(conn, "That trip could not be checked.");
-    await tellOver(conn, trip.result.score, me);
-    flush();
+    conn.trip = null;
+    scored(conn, score);
+    sit(conn);
+    await flush();
+    await tellOver(conn, score, (await store.about(me.id)) ?? me);
   }
 
   // Another connection may have ended the trip first. Then this one only says how it
@@ -430,6 +432,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
 
   async function tellOver(conn, score, me) {
     const { id } = conn.game;
+    conn.trip = null;
     conn.player = me;
     conn.send({ t: "over", game: id, score, me, next: await issue(conn) });
   }

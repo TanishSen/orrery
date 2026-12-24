@@ -90,7 +90,7 @@ export function createLive({ address, store }) {
       if (code === FORGOTTEN && socket === line) forgotten();
       if (socket === trying) {
         trying = null;
-        if (!line) again();
+        if (!line || leaving) again();
       } else if (socket === line) lost();
     };
   }
