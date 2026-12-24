@@ -1,0 +1,211 @@
+// The same checks for both stores. The Redis ones run when REDIS_URL is set, as it
+// is in CI.
+import assert from "node:assert/strict";
+import { after, describe, test } from "node:test";
+import { createMemoryStore } from "../server/memory.js";
+import { createRedisStore } from "../server/redis.js";
+import { DAY, KEEP } from "../server/rules.js";
+
+const flight = (score, more = {}) => ({ score, planets: 5, catches: 4, grazes: 1, leaps: 0, ...more });
+const { REDIS_URL } = process.env;
+
+const makers = { memory: (now) => createMemoryStore({ now }) };
+if (REDIS_URL) {
+  const { Redis } = await import("ioredis");
+  const redis = new Redis(REDIS_URL);
+  let n = 0;
+  makers.redis = (now) => createRedisStore({ redis, now, space: `test-${process.pid}-${Date.now()}-${n++}` });
+  after(() => redis.disconnect());
+}
+
+for (const [kind, make] of Object.entries(makers)) {
+  describe(`players kept in ${kind}`, () => {
+    const setUp = async (...names) => {
+      const clock = { time: Date.UTC(2026, 5, 1, 12) };
+      const store = make(() => clock.time);
+      for (const name of names) await store.register({ id: `id-${name}`, token: `secret-${name}`, name, nameId: name.toLowerCase() });
+      const sit = (name, more = {}) => ({ id: `id-${name}`, conn: `c-${name}`, state: "joined", run: 0, score: 0, lease: 40_000, fresh: false, ...more });
+      return { clock, store, sit };
+    };
+    const names = (snapshot) => snapshot.top.map((p) => p.name);
+
+    test("a name has one owner, whatever its capitals", async () => {
+      const { store } = await setUp("Asha");
+      assert.equal(await store.register({ id: "x", token: "y", name: "ASHA", nameId: "asha" }), null);
+      assert.equal((await store.find("secret-Asha")).name, "Asha");
+      assert.equal(await store.find("y"), null);
+      assert.deepEqual(await store.taken(["asha", "ravi"]), [true, false]);
+    });
+
+    test("two people asking for a name at once can't both have it", async () => {
+      const { store } = await setUp();
+      const all = await Promise.all(Array.from({ length: 20 }, (_, i) => store.register({ id: `p${i}`, token: `t${i}`, name: "Asha", nameId: "asha" })));
+      assert.equal(all.filter(Boolean).length, 1);
+    });
+
+    test("a new name frees the old one, and keeps the player", async () => {
+      const { store } = await setUp("Asha", "Ravi");
+      assert.equal(await store.rename("id-Asha", "Ravi", "ravi"), null);
+      assert.equal((await store.rename("id-Asha", "Meera", "meera")).id, "id-Asha");
+      assert.equal((await store.rename("id-Asha", "MEERA", "meera")).name, "MEERA");
+      assert.deepEqual(await store.taken(["asha", "meera"]), [false, true]);
+    });
+
+    test("the best five are shown, and whoever got to a score first stays ahead", async () => {
+      const everybody = ["Ada", "Bo", "Cy", "Di", "Ed", "Flo", "Gus"];
+      const { clock, store, sit } = await setUp(...everybody);
+      const points = [5, 9, 9, 2, 14, 7, 9];
+      for (const [i, name] of everybody.entries()) {
+        clock.time += 1000;
+        await store.update([sit(name, { score: points[i], state: "playing", run: points[i] })]);
+      }
+      const seen = await store.update();
+      assert.deepEqual(names(seen), ["Ed", "Bo", "Cy", "Gus", "Flo"]);
+      assert.deepEqual([seen.players, seen.here, seen.playing], [7, 7, 7]);
+      assert.deepEqual(await store.ranks(["id-Di", "id-Ed", "nobody"]), [
+        { rank: 7, score: 2 },
+        { rank: 1, score: 14 },
+        { rank: null, score: 0 },
+      ]);
+      // A tie from further down goes behind the ones who were there first.
+      const tied = await store.update([sit("Di", { score: 9, state: "playing" })]);
+      assert.deepEqual(names(tied), ["Ed", "Bo", "Cy", "Gus", "Di"]);
+    });
+
+    test("a score never goes down, and many at once are all kept", async () => {
+      const { store, sit } = await setUp("Asha", "Ravi");
+      await Promise.all([3, 12, 7, 11, 1].map((score) => store.update([sit("Asha", { score })])));
+      await store.update([sit("Asha", { score: 4 }), sit("Ravi", { score: 5 })]);
+      const { top } = await store.update();
+      assert.deepEqual(top.map((p) => p.score), [12, 5]);
+    });
+
+    test("someone who joins is there at nothing, and gone soon after they leave", async () => {
+      const { clock, store, sit } = await setUp("Asha", "Ravi");
+      await store.update([sit("Asha"), sit("Ravi", { score: 6 })]);
+      const left = await store.update([sit("Asha", { state: "disconnected" }), sit("Ravi", { state: "disconnected" })]);
+      assert.deepEqual([left.here, left.players], [0, 2]);
+      assert.equal(left.top[0].state, "disconnected");
+      clock.time += 41_000;
+      const after = await store.update();
+      assert.deepEqual(after.top.map((p) => [p.name, p.score, p.state]), [["Ravi", 6, "gone"]]);
+    });
+
+    test("a player who comes back in time keeps their place", async () => {
+      const { clock, store, sit } = await setUp("Asha");
+      await store.update([sit("Asha", { score: 6, state: "playing" })]);
+      await store.update([sit("Asha", { state: "disconnected" })]);
+      clock.time += 20_000;
+      const back = await store.update([sit("Asha", { conn: "new", fresh: true })], [{ kind: "join", id: "id-Asha", name: "Asha" }]);
+      assert.deepEqual([back.here, back.players, back.top[0].score, back.news.length], [1, 1, 6, 0]);
+      // The old connection closing late changes nothing.
+      const late = await store.update([sit("Asha", { state: "disconnected" })]);
+      assert.equal(late.here, 1);
+    });
+
+    test("two tabs are one player, and the one that is playing speaks for both", async () => {
+      const { store, sit } = await setUp("Asha");
+      await store.update([sit("Asha", { conn: "one", state: "playing", fresh: true })]);
+      const opened = await store.update([sit("Asha", { conn: "two", fresh: true })]);
+      assert.equal(opened.playing, 1);
+      await store.update([sit("Asha", { conn: "one", state: "playing", run: 3 })]);
+      const seen = await store.update([sit("Asha", { conn: "two", state: "idle" })]);
+      assert.deepEqual([seen.here, seen.playing, seen.top.length, seen.top[0].run], [1, 1, 1, 3]);
+      // A game begun in the other tab, or after the first line was lost, takes over.
+      const moved = await store.update([sit("Asha", { conn: "two", state: "playing", run: 1, fresh: true })]);
+      assert.equal(moved.top[0].run, 1);
+      assert.equal((await store.update([sit("Asha", { conn: "one", state: "disconnected" })])).playing, 1);
+    });
+
+    test("a day starts empty", async () => {
+      const { clock, store, sit } = await setUp("Asha");
+      await store.update([sit("Asha", { score: 9 })]);
+      clock.time += DAY;
+      assert.deepEqual((await store.update()).top, []);
+    });
+
+    test("a trip counts once, and only for the player who began it", async () => {
+      const { store } = await setUp("Asha", "Ravi");
+      await store.openTrip({ id: "t", seed: 7, at: 1000 });
+      assert.deepEqual([(await store.trip("t")).seed, (await store.trip("t")).player], [7, null]);
+      assert.equal(await store.finish("t", "id-Asha", flight(9)), null); // never begun
+      const begun = await store.begin("t", "id-Asha", { wide: true, start: 12 });
+      assert.deepEqual([begun.seed, begun.at, begun.wide, begun.start], [7, 1000, true, 12]);
+      assert.equal(await store.begin("t", "id-Ravi", { wide: true, start: 0 }), null);
+      // Beginning again can't change how it began.
+      assert.equal((await store.begin("t", "id-Asha", { wide: false, start: 99 })).start, 12);
+      assert.equal(await store.finish("t", "id-Ravi", flight(9)), null);
+      const ends = await Promise.all([1, 2, 3].map(() => store.finish("t", "id-Asha", flight(9))));
+      assert.equal(ends.filter(Boolean).length, 1);
+      const me = await store.find("secret-Asha");
+      assert.deepEqual([me.trips, me.best, me.catches, me.grazes, me.rank], [1, 9, 4, 1, 1]);
+      assert.equal(await store.trip("t"), null);
+    });
+
+    test("the all-time board keeps each player's best trip", async () => {
+      const { clock, store } = await setUp("Asha", "Ravi", "Zero");
+      const fly = async (name, result) => {
+        const id = `${name}-${clock.time++}`;
+        await store.openTrip({ id, seed: 1, at: 0 });
+        await store.begin(id, `id-${name}`, { wide: true, start: -1 });
+        return store.finish(id, `id-${name}`, result);
+      };
+      await fly("Asha", flight(9, { planets: 8 }));
+      await fly("Ravi", flight(20, { planets: 15 }));
+      await fly("Zero", flight(0));
+      const me = await fly("Asha", flight(4, { planets: 3 }));
+      assert.deepEqual([me.best, me.trips, me.rank], [9, 2, 2]);
+      assert.deepEqual((await store.board()).map((p) => [p.name, p.score, p.planets]), [["Ravi", 20, 15], ["Asha", 9, 8]]);
+    });
+
+    test("a forgotten player leaves nothing behind", async () => {
+      const { store, sit } = await setUp("Asha");
+      await store.openTrip({ id: "t", seed: 1, at: 0 });
+      await store.begin("t", "id-Asha", { wide: true, start: -1 });
+      await store.finish("t", "id-Asha", flight(9));
+      await store.update([sit("Asha", { score: 9 })]);
+      await store.forget("id-Asha");
+      const seen = await store.update([sit("Asha", { score: 9 })]); // a last word from their connection
+      assert.deepEqual([seen.top, seen.here, await store.board(), await store.find("secret-Asha")], [[], 0, [], null]);
+      assert.deepEqual(await store.taken(["asha"]), [false]);
+    });
+
+    test("a removed name can't be used again", async () => {
+      const { store } = await setUp("Asha");
+      assert.equal(await store.remove("asha"), true);
+      assert.equal(await store.find("secret-Asha"), null);
+      assert.equal(await store.register({ id: "x", token: "y", name: "Asha", nameId: "asha" }), null);
+      assert.equal(await store.remove("asha"), false);
+    });
+
+    test("too much of anything is noticed", async () => {
+      const { store } = await setUp();
+      const all = [];
+      for (let i = 0; i < 5; i++) all.push(await store.tooMany("join", "somewhere", 3, 60));
+      assert.deepEqual(all, [false, false, false, true, true]);
+      assert.equal(await store.tooMany("join", "elsewhere", 3, 60), false);
+      assert.equal(await store.salt(), await store.salt());
+    });
+
+    test("whoever is listening hears what is published", async () => {
+      const { store } = await setUp();
+      const heard = [];
+      const stop = await store.subscribe((snapshot) => heard.push(snapshot.v));
+      await store.publish({ v: 1 });
+      await new Promise((done) => setTimeout(done, 60));
+      await stop();
+      await store.publish({ v: 2 });
+      await new Promise((done) => setTimeout(done, 60));
+      assert.deepEqual(heard, [1]);
+    });
+  });
+}
+
+test("a player who stays away for a year is forgotten", async () => {
+  let time = Date.UTC(2026, 0, 1);
+  const store = createMemoryStore({ now: () => time });
+  await store.register({ id: "a", token: "t", name: "Asha", nameId: "asha" });
+  time += KEEP + 1;
+  await store.update();
+  assert.equal(await store.find("t"), null);
+});

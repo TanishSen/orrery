@@ -12,12 +12,21 @@ jobs:
   rules:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    services:
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          cache: npm
+      - run: npm ci
       - run: npm test
+      - run: npm run crowd -- 50 20
 
   browser:
     name: ${{ matrix.project }}

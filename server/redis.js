@@ -1,0 +1,281 @@
+// Keeps everything in Redis, so any number of servers show the same game. It takes
+// an ioredis client. Each script below runs as one step in the database, so players
+// who score at the same moment can't get in each other's way.
+//
+//   player:<id>     hash    name, best score and totals. Forgotten after a year away
+//   token:<hash>    string  the player a secret belongs to. The secret isn't kept
+//   name:<name>     string  the player who has a name, or "removed"
+//   trip:<id>       hash    the seed a game was given, when, and to whom. Two hours
+//   ever            zset    each player's best score
+//   day:<date>      zset    each player's best score that day. Two days
+//   here            zset    who is here, by when they will be taken to have left
+//   seats           hash    what each of them is doing, and on which connection
+//   playing, away   set     who is flying, and who has lost their connection
+//   limit:<...>     string  a count that runs out by itself
+//   salt:<date>     string  mixed into addresses before they are counted
+
+import { randomBytes } from "node:crypto";
+import { DAY, KEEP, NOBODY, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
+
+const ABOUT = `
+local function about(id)
+  local p = redis.call('HMGET', K .. 'player:' .. id, 'name', 'best', 'planets', 'trips', 'catches', 'grazes', 'leaps')
+  if not p[1] then return nil end
+  local best = redis.call('ZREVRANK', K .. 'ever', id)
+  local today = redis.call('ZREVRANK', day, id)
+  return cjson.encode({
+    id = id, name = p[1], best = tonumber(p[2]), planets = tonumber(p[3]), trips = tonumber(p[4]),
+    catches = tonumber(p[5]), grazes = tonumber(p[6]), leaps = tonumber(p[7]),
+    rank = best and best + 1 or cjson.null, rankToday = today and today + 1 or cjson.null,
+    today = math.floor(tonumber(redis.call('ZSCORE', day, id) or 0)),
+  })
+end
+local function forget(id)
+  local p = redis.call('HMGET', K .. 'player:' .. id, 'nameId', 'token')
+  if p[1] and redis.call('GET', K .. 'name:' .. p[1]) == id then redis.call('DEL', K .. 'name:' .. p[1]) end
+  if p[2] then redis.call('DEL', K .. 'token:' .. p[2]) end
+  redis.call('DEL', K .. 'player:' .. id)
+  redis.call('ZREM', K .. 'here', id)
+  redis.call('HDEL', K .. 'seats', id)
+  redis.call('SREM', K .. 'playing', id)
+  redis.call('SREM', K .. 'away', id)
+  redis.call('ZREM', day, id)
+  redis.call('ZREM', K .. 'ever', id)
+  redis.call('INCR', K .. 'boards')
+end`;
+
+// Every script is given the prefix, the day, and then its own arguments as A.
+const script = (body) => `
+local K = KEYS[1]
+local day = K .. 'day:' .. ARGV[1]
+local A = {}
+for i = 2, #ARGV do A[i - 1] = ARGV[i] end
+${ABOUT}
+${body}`;
+
+const SCRIPTS = {
+  // token, keep
+  Find: `
+local id = redis.call('GET', K .. 'token:' .. A[1])
+if not id then return nil end
+local nameId = redis.call('HGET', K .. 'player:' .. id, 'nameId')
+if not nameId then return nil end
+redis.call('PEXPIRE', K .. 'player:' .. id, A[2])
+redis.call('PEXPIRE', K .. 'token:' .. A[1], A[2])
+if redis.call('GET', K .. 'name:' .. nameId) == id then redis.call('PEXPIRE', K .. 'name:' .. nameId, A[2]) end
+return about(id)`,
+
+  // id, token, name, nameId, keep
+  Register: `
+if not redis.call('SET', K .. 'name:' .. A[4], A[1], 'NX', 'PX', A[5]) then return nil end
+redis.call('SET', K .. 'token:' .. A[2], A[1], 'PX', A[5])
+redis.call('HSET', K .. 'player:' .. A[1], 'name', A[3], 'nameId', A[4], 'token', A[2],
+  'best', 0, 'planets', 0, 'trips', 0, 'catches', 0, 'grazes', 0, 'leaps', 0)
+redis.call('PEXPIRE', K .. 'player:' .. A[1], A[5])
+return about(A[1])`,
+
+  // id, name, nameId, keep
+  Rename: `
+local old = redis.call('HGET', K .. 'player:' .. A[1], 'nameId')
+if not old then return nil end
+local owner = redis.call('GET', K .. 'name:' .. A[3])
+if owner and owner ~= A[1] then return nil end
+if old ~= A[3] and redis.call('GET', K .. 'name:' .. old) == A[1] then redis.call('DEL', K .. 'name:' .. old) end
+redis.call('SET', K .. 'name:' .. A[3], A[1], 'PX', A[4])
+redis.call('HSET', K .. 'player:' .. A[1], 'name', A[2], 'nameId', A[3])
+redis.call('INCR', K .. 'boards')
+return about(A[1])`,
+
+  // id
+  Forget: `forget(A[1])`,
+
+  // nameId
+  Remove: `
+local id = redis.call('GET', K .. 'name:' .. A[1])
+if id and id ~= 'removed' then forget(id) end
+redis.call('SET', K .. 'name:' .. A[1], 'removed')
+return (id and id ~= 'removed') and 1 or 0`,
+
+  // trip, player, wide, start
+  Begin: `
+local key = K .. 'trip:' .. A[1]
+local t = redis.call('HMGET', key, 'seed', 'at', 'player', 'done')
+if not t[1] or t[4] or (t[3] and t[3] ~= A[2]) then return nil end
+if not t[3] then redis.call('HSET', key, 'player', A[2], 'wide', A[3], 'start', A[4]) end
+return redis.call('HGETALL', key)`,
+
+  // trip, player, score, planets, catches, grazes, leaps, value, shown
+  Finish: `
+local key, player = K .. 'trip:' .. A[1], K .. 'player:' .. A[2]
+if redis.call('HGET', key, 'player') ~= A[2] or redis.call('EXISTS', player) == 0 then return nil end
+if redis.call('HSETNX', key, 'done', 1) == 0 then return nil end
+redis.call('HINCRBY', player, 'trips', 1)
+redis.call('HINCRBY', player, 'catches', A[5])
+redis.call('HINCRBY', player, 'grazes', A[6])
+redis.call('HINCRBY', player, 'leaps', A[7])
+if tonumber(A[3]) > tonumber(redis.call('HGET', player, 'best')) then
+  redis.call('HSET', player, 'best', A[3], 'planets', A[4])
+  redis.call('ZADD', K .. 'ever', A[8], A[2])
+  if redis.call('ZREVRANK', K .. 'ever', A[2]) < tonumber(A[9]) then redis.call('INCR', K .. 'boards') end
+end
+return about(A[2])`,
+
+  // now, changes, news, top, how long to keep the day
+  Update: `
+local now = tonumber(A[1])
+local here, seats, playing, away = K .. 'here', K .. 'seats', K .. 'playing', K .. 'away'
+local news = {}
+for _, n in ipairs(cjson.decode(A[3])) do
+  if n.kind ~= 'join' or not redis.call('ZSCORE', here, n.id) then news[#news + 1] = n end
+end
+for _, s in ipairs(cjson.decode(A[2])) do
+  local old, owner, was = redis.call('HGET', seats, s.id), nil, nil
+  if old then owner, was = string.match(old, '^(%S+) (%S+)') end
+  local leaving = s.state == 'disconnected'
+  local free = not old or was == 'disconnected'
+  if s.state == 'playing' then free = free or s.fresh or was ~= 'playing' else free = free or (s.fresh and was ~= 'playing') end
+  if redis.call('EXISTS', K .. 'player:' .. s.id) == 1 then
+    local sat = owner == s.conn or (not leaving and free)
+    if sat then
+      redis.call('HSET', seats, s.id, s.conn .. ' ' .. s.state .. ' ' .. s.run)
+      redis.call('ZADD', here, now + s.lease, s.id)
+      redis.call(s.state == 'playing' and 'SADD' or 'SREM', playing, s.id)
+      redis.call(leaving and 'SADD' or 'SREM', away, s.id)
+    end
+    local had = redis.call('ZSCORE', day, s.id)
+    if s.score > math.floor(tonumber(had or 0)) or (not had and sat and not leaving) then
+      redis.call('ZADD', day, s.value, s.id)
+    end
+  end
+end
+for _, id in ipairs(redis.call('ZRANGEBYSCORE', here, '-inf', now)) do
+  redis.call('ZREM', here, id)
+  redis.call('HDEL', seats, id)
+  redis.call('SREM', playing, id)
+  redis.call('SREM', away, id)
+  local score = redis.call('ZSCORE', day, id)
+  if score and tonumber(score) < 1 then redis.call('ZREM', day, id) end
+end
+redis.call('PEXPIRE', day, A[5])
+local top = {}
+for _, id in ipairs(redis.call('ZREVRANGE', day, 0, A[4] * 2)) do
+  local name = redis.call('HGET', K .. 'player:' .. id, 'name')
+  if name and #top < tonumber(A[4]) then
+    local seat = redis.call('HGET', seats, id)
+    local state, run = 'gone', 0
+    if seat then state, run = string.match(seat, '^%S+ (%S+) (%S+)') end
+    top[#top + 1] = { id = id, name = name, score = math.floor(tonumber(redis.call('ZSCORE', day, id))), state = state, run = tonumber(run) }
+  end
+end
+return cjson.encode({
+  v = redis.call('INCR', K .. 'v'), day = ARGV[1], players = redis.call('ZCARD', day),
+  here = redis.call('ZCARD', here) - redis.call('SCARD', away), playing = redis.call('SCARD', playing),
+  top = top, news = news, boards = tonumber(redis.call('GET', K .. 'boards') or 0),
+})`,
+
+  // shown
+  Board: `
+local rows = {}
+for _, id in ipairs(redis.call('ZREVRANGE', K .. 'ever', 0, A[1] * 2)) do
+  local p = redis.call('HMGET', K .. 'player:' .. id, 'name', 'best', 'planets')
+  if not p[1] then redis.call('ZREM', K .. 'ever', id)
+  elseif #rows < tonumber(A[1]) then rows[#rows + 1] = { id = id, name = p[1], score = tonumber(p[2]), planets = tonumber(p[3]) } end
+end
+return cjson.encode(rows)`,
+
+  // ids
+  Ranks: `
+local rows = {}
+for i, id in ipairs(cjson.decode(A[1])) do
+  local rank = redis.call('ZREVRANK', day, id)
+  rows[i] = { rank = rank and rank + 1 or cjson.null, score = math.floor(tonumber(redis.call('ZSCORE', day, id) or 0)) }
+end
+return cjson.encode(rows)`,
+
+  // key, seconds
+  Count: `
+local n = redis.call('INCR', K .. A[1])
+if n == 1 then redis.call('EXPIRE', K .. A[1], A[2]) end
+return n`,
+};
+
+const list = (value) => (Array.isArray(value) ? value : []); // Lua writes an empty list as {}
+const parsed = (text) => (text ? JSON.parse(text) : null);
+
+function readTrip(fields) {
+  const { seed, at, player, wide, start } = fields;
+  return { seed: Number(seed), at: Number(at), player: player ?? null, wide: wide === "true", start: Number(start) };
+}
+
+const pairs = (flat) => Object.fromEntries(flat.flatMap((key, i) => (i % 2 ? [] : [[key, flat[i + 1]]])));
+
+export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
+  const K = `${space}:`;
+  for (const [name, body] of Object.entries(SCRIPTS)) {
+    redis.defineCommand(`orrery${name}`, { numberOfKeys: 1, lua: script(body) });
+  }
+  let salt = { day: "" };
+  const call = (name, ...args) => redis[`orrery${name}`](K, dayOf(now()), ...args);
+
+  return {
+    find: async (token) => parsed(await call("Find", token, KEEP)),
+    register: async ({ id, token, name, nameId }) => parsed(await call("Register", id, token, name, nameId, KEEP)),
+    rename: async (id, name, nameId) => parsed(await call("Rename", id, name, nameId, KEEP)),
+    forget: async (id) => void (await call("Forget", id)),
+    remove: async (nameId) => Boolean(await call("Remove", nameId)),
+    taken: async (names) => (await redis.mget(names.map((n) => `${K}name:${n}`))).map(Boolean),
+
+    async openTrip({ id, seed, at }) {
+      await redis.multi().hset(`${K}trip:${id}`, { seed, at }).pexpire(`${K}trip:${id}`, TRIP_LIFE).exec();
+    },
+    async trip(id) {
+      const fields = await redis.hgetall(`${K}trip:${id}`);
+      return fields.seed && !fields.done ? { id, ...readTrip(fields) } : null;
+    },
+    async begin(id, player, { wide, start }) {
+      const flat = await call("Begin", id, player, String(wide), start);
+      return flat ? { id, ...readTrip(pairs(flat)) } : null;
+    },
+    async finish(id, player, { score, planets, catches, grazes, leaps }) {
+      return parsed(await call("Finish", id, player, score, planets, catches, grazes, leaps, String(rankEver(score, now())), SHOWN));
+    },
+    async drop(id) {
+      if (await redis.exists(`${K}trip:${id}`)) await redis.hset(`${K}trip:${id}`, "done", 1);
+    },
+
+    async update(changes = [], news = []) {
+      const time = now();
+      const seats = changes.map((s) => ({ ...s, value: String(rankToday(s.score, time)) }));
+      const seen = JSON.parse(await call("Update", time, JSON.stringify(seats), JSON.stringify(news), TOP, 2 * DAY));
+      return { ...NOBODY, ...seen, top: list(seen.top), news: list(seen.news) };
+    },
+    ranks: async (ids) => list(JSON.parse(await call("Ranks", JSON.stringify(ids)))),
+    board: async () => list(JSON.parse(await call("Board", SHOWN))),
+    // A new one every day, the same for every server.
+    async salt() {
+      const day = dayOf(now());
+      if (salt.day !== day) {
+        await redis.set(`${K}salt:${day}`, randomBytes(16).toString("hex"), "PX", DAY, "NX");
+        salt = { day, value: await redis.get(`${K}salt:${day}`) };
+      }
+      return salt.value;
+    },
+    tooMany: async (what, who, most, seconds) => (await call("Count", `limit:${what}:${who}`, seconds)) > most,
+
+    publish(snapshot) {
+      return redis.publish(`${K}live`, JSON.stringify(snapshot));
+    },
+
+    // Listening needs a connection of its own. Returns what to call to stop.
+    async subscribe(hear, lost = () => {}) {
+      const ear = redis.duplicate({ enableOfflineQueue: true });
+      ear.on("message", (_, text) => hear(JSON.parse(text)));
+      ear.on("error", lost);
+      ear.on("close", lost);
+      await ear.subscribe(`${K}live`);
+      return () => ear.disconnect();
+    },
+
+    close: async () => void redis.disconnect(),
+  };
+}

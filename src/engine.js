@@ -1,6 +1,8 @@
 // The rules of the game. Nothing in here draws, plays sound or reads the page,
 // so every rule can be tested on its own.
 
+import { atan, atan2, cos, exp, hypot, sin } from "./maths.js";
+
 export const STEP = 1 / 120;
 export const TURNS = 3;
 
@@ -26,12 +28,12 @@ const wrap = (a) => a - TAU * Math.round(a / TAU);
 
 // How hard planet number `n` is. It eases off, so late planets stay catchable.
 export function difficulty(n) {
-  const k = 1 - Math.exp(-n / 14);
+  const k = 1 - exp(-n / 14);
   return {
     ring: 100 - 28 * k,
     speed: 235 + 145 * k,
     gap: 270 + 40 * k,
-    sway: n < 8 ? 0 : 44 * (1 - Math.exp(-(n - 7) / 12)),
+    sway: n < 8 ? 0 : 44 * (1 - exp(-(n - 7) / 12)),
   };
 }
 
@@ -50,8 +52,8 @@ function addPlanet(game) {
     // Lean left and right in turn, so the route wanders without folding back.
     const lean = (0.18 + rand() * 0.62) * (n % 2 ? 1 : -1) * game.side;
     const a = game.heading + lean;
-    x = last.homeX + Math.cos(a) * gap;
-    y = last.homeY + Math.sin(a) * gap;
+    x = last.homeX + cos(a) * gap;
+    y = last.homeY + sin(a) * gap;
   }
   const swayAngle = game.heading + Math.PI / 2;
   game.planets.push({
@@ -63,8 +65,8 @@ function addPlanet(game) {
     ring,
     radius: ring * (0.36 + rand() * 0.08),
     sway: rand() < 0.5 ? sway : 0,
-    swayX: Math.cos(swayAngle),
-    swayY: Math.sin(swayAngle),
+    swayX: cos(swayAngle),
+    swayY: sin(swayAngle),
     phase: rand() * TAU,
     look: rand(),
   });
@@ -95,8 +97,8 @@ export function createGame({ seed = 1, heading = -Math.PI / 2, demo = false } = 
   const start = heading + Math.PI * 0.75;
   const p = game.planets[0];
   game.sweptFrom = start;
-  game.comet.x = p.x + Math.cos(start) * p.ring;
-  game.comet.y = p.y + Math.sin(start) * p.ring;
+  game.comet.x = p.x + cos(start) * p.ring;
+  game.comet.y = p.y + sin(start) * p.ring;
   game.comet.heading = start + Math.PI / 2;
   return game;
 }
@@ -110,13 +112,13 @@ export function takeOver(game) {
   game.sweptFrom = angleFrom(game.planets[game.at], game.comet);
 }
 
-const angleFrom = (p, c) => Math.atan2(c.y - p.y, c.x - p.x);
+const angleFrom = (p, c) => atan2(c.y - p.y, c.x - p.x);
 
 function movePlanets(game) {
   for (let i = Math.max(0, game.at - 1); i < game.planets.length; i++) {
     const p = game.planets[i];
     if (!p.sway) continue;
-    const s = Math.sin(game.time * 0.9 + p.phase) * p.sway;
+    const s = sin(game.time * 0.9 + p.phase) * p.sway;
     p.x = p.homeX + p.swayX * s;
     p.y = p.homeY + p.swayY * s;
   }
@@ -135,10 +137,10 @@ export function aim(game, p = game.planets[game.at + 1]) {
   const { x, y, heading } = game.comet;
   const dx = p.x - x;
   const dy = p.y - y;
-  const cos = Math.cos(heading);
-  const sin = Math.sin(heading);
-  if (dx * cos + dy * sin <= 0) return Infinity;
-  return Math.abs(dx * sin - dy * cos) / p.ring;
+  const ahead = cos(heading);
+  const across = sin(heading);
+  if (dx * ahead + dy * across <= 0) return Infinity;
+  return Math.abs(dx * across - dy * ahead) / p.ring;
 }
 
 function orbit(game, dt, events) {
@@ -146,18 +148,18 @@ function orbit(game, dt, events) {
   const p = game.planets[game.at];
   const dx = c.x - p.x;
   const dy = c.y - p.y;
-  const dist = Math.hypot(dx, dy) || 1;
-  const angle = Math.atan2(dy, dx);
+  const dist = hypot(dx, dy) || 1;
+  const angle = atan2(dy, dx);
 
   // Aim along the ring, leaning in or out by however far off the ring it is.
-  const lean = Math.atan((3 * (dist - p.ring)) / p.ring);
+  const lean = atan((3 * (dist - p.ring)) / p.ring);
   const want = angle + game.turn * (Math.PI / 2 + lean);
   c.heading += (game.turn * c.speed * dt) / dist;
-  c.heading += wrap(want - c.heading) * (1 - Math.exp(-STEER * dt));
-  c.x += Math.cos(c.heading) * c.speed * dt;
-  c.y += Math.sin(c.heading) * c.speed * dt;
+  c.heading += wrap(want - c.heading) * (1 - exp(-STEER * dt));
+  c.x += cos(c.heading) * c.speed * dt;
+  c.y += sin(c.heading) * c.speed * dt;
 
-  const moved = wrap(Math.atan2(c.y - p.y, c.x - p.x) - angle) * game.turn;
+  const moved = wrap(atan2(c.y - p.y, c.x - p.x) - angle) * game.turn;
   game.swept += Math.max(0, moved);
   game.sinceCatch += dt;
   if (game.at > game.from && game.swept >= TURNS * TAU) {
@@ -175,19 +177,19 @@ function flight(game, dt, events) {
     const p = game.planets[i];
     const dx = p.x - c.x;
     const dy = p.y - c.y;
-    const dist = Math.hypot(dx, dy);
+    const dist = hypot(dx, dy);
     if (dist <= p.ring + CATCH_MARGIN) return caught(game, i, events);
-    if (dx * Math.cos(c.heading) + dy * Math.sin(c.heading) > 0 && aim(game, p) < 3) ahead = true;
+    if (dx * cos(c.heading) + dy * sin(c.heading) > 0 && aim(game, p) < 3) ahead = true;
     nearest = Math.min(nearest, dist / p.ring);
     if (dist < p.ring * WELL) {
-      const off = wrap(Math.atan2(dy, dx) - c.heading);
+      const off = wrap(atan2(dy, dx) - c.heading);
       const reach = PULL * dt * (1 - dist / (p.ring * WELL)) * 2;
       c.heading += Math.max(-reach, Math.min(reach, off));
     }
   }
 
-  c.x += Math.cos(c.heading) * c.speed * dt;
-  c.y += Math.sin(c.heading) * c.speed * dt;
+  c.x += cos(c.heading) * c.speed * dt;
+  c.y += sin(c.heading) * c.speed * dt;
 
   if (!ahead && nearest > WELL) {
     game.phase = "lost";
@@ -200,8 +202,8 @@ function caught(game, i, events) {
   const p = game.planets[i];
   const dx = c.x - p.x;
   const dy = c.y - p.y;
-  const dist = Math.hypot(dx, dy);
-  const cross = dx * Math.sin(c.heading) - dy * Math.cos(c.heading);
+  const dist = hypot(dx, dy);
+  const cross = dx * sin(c.heading) - dy * cos(c.heading);
   const graze = Math.abs(cross) / dist > GRAZE;
   const skipped = i - game.at - 1;
   const points = i > game.from ? i - Math.max(game.at, game.from) + (graze ? 1 : 0) : 0;
@@ -210,7 +212,7 @@ function caught(game, i, events) {
   game.at = i;
   game.turn = cross >= 0 ? 1 : -1;
   game.swept = 0;
-  game.sweptFrom = Math.atan2(dy, dx);
+  game.sweptFrom = atan2(dy, dx);
   game.sinceCatch = 0;
   game.score += points;
   if (points) game.catches += 1;
@@ -228,8 +230,8 @@ export function step(game, dt = STEP) {
   if (game.phase === "orbit") orbit(game, dt, events);
   else if (game.phase === "flight") flight(game, dt, events);
   else {
-    game.comet.x += Math.cos(game.comet.heading) * game.comet.speed * dt;
-    game.comet.y += Math.sin(game.comet.heading) * game.comet.speed * dt;
+    game.comet.x += cos(game.comet.heading) * game.comet.speed * dt;
+    game.comet.y += sin(game.comet.heading) * game.comet.speed * dt;
   }
   return events;
 }

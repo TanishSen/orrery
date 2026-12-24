@@ -17,7 +17,7 @@ Rings shrink, the comet speeds up, and after a while the planets start to move.
 
 When you miss, the planets you reached or leapt past leave the chart and make a figure. There are 16 of them, from the Spark to the Orrery, and which one you get depends on how far you went. A line beside it says something about how you flew, taken from the trip itself.
 
-Add your name on the title screen and your best score goes on the top players board.
+Pick a name on the title screen and you are in. A small panel of glass at the top shows who is playing right now and the five best players of the day, and it moves as they fly. The board on the title screen keeps the ten best of all time.
 
 ## How it works
 
@@ -31,27 +31,76 @@ It is plain JavaScript on a canvas, with no framework and no build step.
 | [`src/view.js`](src/view.js) | Draws the chart and moves the camera. |
 | [`src/figures.js`](src/figures.js) | Knows where each planet goes at the end, for any number of planets. |
 | [`src/replay.js`](src/replay.js) | Flies a finished game again from the moments you let go. |
-| [`src/board.js`](src/board.js) | Shows the top players. |
+| [`src/maths.js`](src/maths.js) | Sines and roots that come out the same in every browser and on the server. |
+| [`src/live.js`](src/live.js) | The line to the live server, and what to do when it drops. |
+| [`src/panel.js`](src/panel.js) | The panel of glass: today's best, as it happens. |
+| [`src/board.js`](src/board.js) | Shows the best players of all time. |
 | [`src/sound.js`](src/sound.js) | Makes the chimes. Sound is off until you turn it on. |
+| [`server/live.js`](server/live.js) | Who is here, what they are flying, and who is ahead. |
+| [`server/redis.js`](server/redis.js) | Keeps it all in Redis, so many servers show one game. [`server/memory.js`](server/memory.js) does the same for one server. |
+| [`server/index.js`](server/index.js) | Serves the game and live play together. |
 
 - **It can always be won.** A test plays 50 games up to planet 80 and checks that every planet can be reached.
 - **It respects your settings.** If your device asks for less motion, the planets and sky stop turning and the demo behind the title holds still.
-- **Scores have to be flown.** The game sends the moments you let go, not a score. The server flies the same game again and works the score out for itself, so nobody can type one in.
-- **It keeps to itself.** There are no trackers and no accounts. If you add a name, that name, your best score and its figure are shown to everyone. If you don't, everything stays on your device.
+- **Scores have to be flown.** The server picks the seed of every game, and each one can be used once. The browser never sends a score, only the moments you let go. The server flies the same game as you play and works the score out for itself, no faster than the comet can go.
+- **Live means live.** The panel says Live, Reconnecting, Offline or Demo, and only counts people the server can hear. A tab left open is idle after a minute, and gone soon after it hangs up.
+- **It never gets in the way.** The game doesn't wait for the server. If the line drops, you fly on, and the trip still counts when the line is back. The glass clears when the comet passes under it.
+- **It keeps to itself.** There are no trackers, no passwords and no email addresses. See below.
+
+## Live play
+
+Browsers hold one WebSocket each. Servers share what they know through Redis: a sorted set for each board, and one channel that tells every server when something changes. Changes are gathered for 0.3 seconds, so a server never sends more than about three updates a second, however many people play.
+
+```
+browser ── moments you let go ──▶ server ── flies the game again ──▶ Redis
+browser ◀── today's best, who is here ── every server ◀── one channel ──┘
+```
+
+| A player is | when |
+|---|---|
+| joined | they have a name and haven't played yet |
+| playing | a game is going and they have let go in the last 30 seconds |
+| finished | their last game has ended and its figure is up |
+| active | they are back on the title screen after a game |
+| idle | nothing was touched for a minute |
+| disconnected | the line dropped. Their place is kept for 45 seconds |
+
+**Ranks.** The panel ranks each player's best score of the day (UTC), counting the trip they are on. The title screen ranks the best of all time. A tie goes to whoever got there first.
+
+**What is kept.** A random id, the name, the best score, and totals of trips, catches, grazes and leaps, for a year after the last visit. The browser holds a random secret, so a player is still themselves after a reload, and the server only keeps its hash. An address is hashed with a salt that changes every day, used to slow down floods, and dropped within ten minutes. Nobody else ever sees it. The Privacy button on the title screen says all this, and can forget a player at once.
+
+**What it can't stop.** A program that plays the game well, in real time, looks like a person who plays well.
+
+The keys in Redis are listed at the top of [`server/redis.js`](server/redis.js). They make themselves, so there is nothing to migrate.
 
 ## Run it
 
-You need Python 3 to serve the files, and Node 24 for the tests.
+You need Node 22 or later.
 
 ```sh
-npm start              # http://localhost:4173, with the board kept on your device
 npm ci
-npm test               # the rules and the stones
+npm start              # http://localhost:4173, with players kept in memory
+npm run demo           # the same with pretend players, and labelled as a demo
+npm test               # the rules, the stones and the live server
 npx playwright install chromium
-npm run test:browser   # a real browser plays the game
+npm run test:browser   # real browsers play against each other
+npm run crowd -- 100 40   # 100 players made of code, for 40 seconds
 npm run preview        # redraws the moving picture above
 ```
 
-The shared board is a small route on [my site](https://github.com/TanishSen/TanishSen-portfolio), which is also where the game is served from. A page tells the game where its board is with `<meta name="scores" content="/address">`.
+| Setting | What it does |
+|---|---|
+| `REDIS_URL` | Keeps players in this Redis. With it set, `npm test` checks Redis too, and `npm run crowd` uses two servers. |
+| `PORT`, `HOST` | Where to listen. `4173` on this machine only, unless you say otherwise. |
+| `ORIGINS` | Other sites whose pages may connect, with commas between. |
+| `TRUST_PROXY` | `1` behind a proxy that sets `X-Forwarded-For`. |
+
+To take a name off the boards for good, so that nobody can use it again:
+
+```sh
+REDIS_URL=... npm run remove-name -- "The name"
+```
+
+The game is served from [my site](https://github.com/TanishSen/TanishSen-portfolio), which runs `server/live.js` in a Vercel function. A page tells the game where live play is with `<meta name="live" content="/address">`. Without that line the game says it is offline and keeps scores on the device.
 
 The lettering is [Cormorant](https://github.com/CatharsisFonts/Cormorant) and [Jost](https://github.com/indestructible-type/Jost), both under the SIL Open Font License.

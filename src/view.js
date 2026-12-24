@@ -200,6 +200,12 @@ export class View {
     if (this.still && mode === "over") this.camera = { at: goal, speed: goal.map(() => 0) };
   }
 
+  // Where a place in the sky is on the screen.
+  onScreen({ x, y }) {
+    const [cx, cy, zoom, left, top] = this.camera.at;
+    return { x: left + (x - cx) * Math.exp(zoom), y: top + (y - cy) * Math.exp(zoom) };
+  }
+
   // How many planets have reached the figure.
   landed() {
     const f = this.figure;

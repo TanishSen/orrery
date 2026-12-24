@@ -1,68 +1,106 @@
-// Flies a finished run again from what the player did, to find out what it scored
-// and how they flew. The scoreboard's server uses this too, so a score only
+// Flies a trip again from what the player did, to find out what it scored and how
+// they flew. The server uses this while the trip is still going on, so a score only
 // counts if somebody really flew it.
 
 import { STEP, createGame, release, shouldRelease, step, takeOver } from "./engine.js";
 import { MOST } from "./figures.js";
 
 const TAU = Math.PI * 2;
-const HOUR = 60 * 60 * 120; // in steps
-const MOST_RELEASES = 3000;
+export const HOUR = 60 * 60 * 120; // in steps
+export const MOST_RELEASES = 3000;
 
 export const headingOf = (wide) => (wide ? 0 : -Math.PI / 2);
 
-// A run is { seed, wide, start, releases }. `start` is the step at which the
-// player took the comet over from the demo, or -1 for a game that began afresh.
-// `releases` are the steps at which they let go.
-export function isRun(run) {
-  const count = (n) => Number.isInteger(n) && n >= 0 && n < HOUR;
-  if (!run || typeof run !== "object") return false;
-  const { seed, wide, start, releases } = run;
+const count = (n) => Number.isInteger(n) && n >= 0 && n < HOUR;
+
+// Whether a trip can begin like this. `start` is the step at which the player took
+// the comet over from the demo, or -1 for a game that began afresh.
+export function isStart({ seed, wide, start }) {
   if (!Number.isInteger(seed) || seed < 0 || seed >= 2 ** 31) return false;
-  if (typeof wide !== "boolean" || !(start === -1 || count(start))) return false;
+  return typeof wide === "boolean" && (start === -1 || count(start));
+}
+
+// A run is { seed, wide, start, releases }. `releases` are the steps at which the
+// player let go.
+export function isRun(run) {
+  if (!run || typeof run !== "object" || !isStart(run)) return false;
+  const { start, releases } = run;
   if (!Array.isArray(releases) || releases.length > MOST_RELEASES) return false;
   return releases.every((n, i) => count(n) && n >= start && (!i || n > releases[i - 1]));
 }
 
-// Returns null if the run could not have happened.
-export function replay(run) {
-  if (!isRun(run)) return null;
-  const { seed, wide, start, releases } = run;
-  const game = createGame({ seed, heading: headingOf(wide), demo: start >= 0 });
-  const waits = []; // turns flown before each release, not counting the first ring
-  let leaps = 0;
-  let next = 0;
-  let slipped = false;
+// A trip that is flown again bit by bit, as news of it comes in.
+export class Trip {
+  constructor({ seed, wide, start }) {
+    this.game = createGame({ seed, heading: headingOf(wide), demo: start >= 0 });
+    this.start = start;
+    this.now = 0; // steps flown so far
+    this.releases = [];
+    this.next = 0; // the first release that hasn't been flown yet
+    this.waits = []; // turns flown before each release, not counting the first ring
+    this.leaps = 0;
+    this.slipped = false;
+    this.result = null; // how it went, once the comet is lost
+  }
 
-  for (let now = 0; now < HOUR; now++) {
+  // Flies on until `until` steps have gone by, or the comet is lost. Returns false
+  // if the trip could not have happened.
+  fly(until) {
+    while (this.now < until && !this.result) if (!this.move()) return false;
+    return this.next === this.releases.length || !this.result;
+  }
+
+  move() {
+    const { game, now, start } = this;
     if (now === start) takeOver(game);
-    if (now === releases[next]) {
+    if (now === this.releases[this.next]) {
       const turns = game.swept / TAU;
       const first = game.at <= game.from;
-      if (!release(game)) return null;
-      if (!first) waits.push(turns);
-      slipped = false;
-      next++;
+      if (!release(game)) return false;
+      if (!first) this.waits.push(turns);
+      this.slipped = false;
+      this.next++;
     } else if (now < start && shouldRelease(game)) release(game);
 
-    // The first ring lasts for ever, so a player who never lets go never finishes.
-    if (now >= start && next === releases.length && game.phase === "orbit" && game.at <= game.from) return null;
-
     for (const event of step(game, STEP)) {
-      if (event.type === "slip") slipped = true;
-      if (event.type === "catch" && event.points && event.skipped) leaps++;
+      if (event.type === "slip") this.slipped = true;
+      if (event.type === "catch" && event.points && event.skipped) this.leaps++;
       if (event.type !== "lost") continue;
-      if (now < start || next < releases.length) return null;
-      return {
-        score: game.score,
-        planets: Math.min(MOST, Math.max(1, game.at - game.from + 1)),
-        catches: game.catches,
-        grazes: game.grazes,
-        leaps,
-        slipped,
-        wait: waits.length ? waits.reduce((a, b) => a + b) / waits.length : 0,
-      };
+      if (now < start) return false;
+      this.result = this.summary();
     }
+    this.now++;
+    return true;
+  }
+
+  // The first ring lasts for ever, so a player who never lets go never finishes.
+  get stuck() {
+    const { game } = this;
+    return this.now > this.start && this.next === this.releases.length && game.phase === "orbit" && game.at <= game.from;
+  }
+
+  summary() {
+    const { game, waits } = this;
+    return {
+      score: game.score,
+      planets: Math.min(MOST, Math.max(1, game.at - game.from + 1)),
+      catches: game.catches,
+      grazes: game.grazes,
+      leaps: this.leaps,
+      slipped: this.slipped,
+      wait: waits.length ? waits.reduce((a, b) => a + b) / waits.length : 0,
+    };
+  }
+}
+
+// Flies a finished run all at once. Returns null if it could not have happened.
+export function replay(run) {
+  if (!isRun(run)) return null;
+  const trip = new Trip(run);
+  trip.releases = run.releases;
+  while (trip.now < HOUR && !trip.stuck) {
+    if (!trip.move()) return null;
+    if (trip.result) return trip.next === run.releases.length ? trip.result : null;
   }
   return null;
 }
