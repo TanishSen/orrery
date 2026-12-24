@@ -380,7 +380,7 @@ test("somebody who asks to be forgotten without a connection is forgotten later"
   if (await page.locator("#players").evaluate((d) => d.open)) await page.locator("#players button").click();
   await cut(page);
   await forget(page);
-  await expect(page.locator("#forget-later")).toBeVisible();
+  await expect(page.locator("#privacy").getByRole("status")).toHaveText(/not connected now/);
   await expect(nameField(page)).toHaveValue("");
   expect(await server.store.taken(["asha"])).toEqual([true]);
   await page.reload(); // even if the page is loaded again first
@@ -390,6 +390,37 @@ test("somebody who asks to be forgotten without a connection is forgotten later"
   await expect.poll(() => page.evaluate(() => localStorage.getItem("orrery.token"))).toBeNull();
   await play(page, "Meera");
   await expect(names(page)).toHaveText(["Meera"]);
+});
+
+test("somebody the server has already forgotten can still ask, and play on", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("been")) return;
+    sessionStorage.setItem("been", "1");
+    localStorage.setItem("orrery.token", "a secret from before the server lost everything");
+    localStorage.setItem("orrery.name", "Asha");
+  });
+  await page.goto("/");
+  await expect(word(page)).toHaveText("Live");
+  await forget(page);
+  await expect(nameField(page)).toHaveValue("");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("orrery.token"))).toBeNull();
+  await play(page, "Meera");
+  await expect(names(page)).toHaveText(["Meera"]);
+});
+
+test("a tab opened without a connection forgets with the others", async ({ page, context }) => {
+  await page.goto("/");
+  await play(page);
+  await flyOnce(page);
+  await page.locator("#home").click();
+  if (await page.locator("#players").evaluate((d) => d.open)) await page.locator("#players button").click();
+  const other = await context.newPage();
+  await other.routeWebSocket("**/live", (ws) => ws.close());
+  await other.goto("/");
+  await expect(nameField(other)).toHaveValue("Asha");
+  await forget(page);
+  await expect(nameField(page)).toHaveValue("");
+  await expect(nameField(other)).toHaveValue("");
 });
 
 test.describe("a server that asks everybody to connect again", () => {

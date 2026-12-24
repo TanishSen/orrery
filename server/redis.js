@@ -57,6 +57,9 @@ ${ABOUT}
 ${body}`;
 
 const SCRIPTS = {
+  // id
+  About: `return about(A[1])`,
+
   // token, keep, now
   Find: `
 local id = redis.call('GET', K .. 'token:' .. A[1])
@@ -101,18 +104,25 @@ if id and id ~= 'removed' then forget(id) end
 redis.call('SET', K .. 'name:' .. A[1], 'removed')
 return id ~= 'removed' and id or nil`,
 
-  // trip, player, wide, start, now
+  // trip, player, wide, start, now, how long it may take
   Begin: `
 local key = K .. 'trip:' .. A[1]
 local t = redis.call('HMGET', key, 'seed', 'at', 'player', 'done')
 if not t[1] or t[4] or (t[3] and t[3] ~= A[2]) then return nil end
-if not t[3] then redis.call('HSET', key, 'player', A[2], 'wide', A[3], 'start', A[4], 'begun', A[5]) end
+if not t[3] then
+  redis.call('HSET', key, 'player', A[2], 'wide', A[3], 'start', A[4], 'begun', A[5])
+  redis.call('PEXPIRE', key, A[6])
+end
 return redis.call('HGETALL', key)`,
 
   // trip, releases, step
   Hold: `
 local key = K .. 'trip:' .. A[1]
-if redis.call('EXISTS', key) == 1 and tonumber(A[3]) > tonumber(redis.call('HGET', key, 'step') or -1) then
+if redis.call('EXISTS', key) == 0 then return end
+local old = redis.call('HMGET', key, 'releases', 'step')
+local further = tonumber(A[3]) - tonumber(old[2] or -1)
+-- A longer list is a longer text.
+if further > 0 or (further == 0 and #A[2] > #(old[1] or '')) then
   redis.call('HSET', key, 'releases', A[2], 'step', A[3])
 end`,
 
@@ -138,7 +148,7 @@ return about(A[2])`,
   Update: `
 local now = tonumber(A[1])
 local here, seats, playing, away = K .. 'here', K .. 'seats', K .. 'playing', K .. 'away'
-local news = {}
+local news, gone = {}, {}
 for _, n in ipairs(cjson.decode(A[3])) do
   if n.kind ~= 'join' or not redis.call('ZSCORE', here, n.id) then news[#news + 1] = n end
 end
@@ -157,9 +167,11 @@ for _, s in ipairs(cjson.decode(A[2])) do
       redis.call(leaving and 'SADD' or 'SREM', away, s.id)
     end
     local had = redis.call('ZSCORE', day, s.id)
-    if s.score > math.floor(tonumber(had or 0)) or (not had and sat and not leaving) then
+    if (s.score > 0 and tonumber(s.value) > tonumber(had or 0)) or (not had and sat and not leaving) then
       redis.call('ZADD', day, s.value, s.id)
     end
+  else
+    gone[#gone + 1] = s.id
   end
 end
 for _, id in ipairs(redis.call('ZRANGEBYSCORE', here, '-inf', now)) do
@@ -187,7 +199,7 @@ redis.call('SET', K .. 'v', string.format('%d', v))
 return cjson.encode({
   v = v, day = ARGV[1], players = redis.call('ZCARD', day),
   here = redis.call('ZCARD', here) - redis.call('SCARD', away), playing = redis.call('SCARD', playing),
-  top = top, news = news, boards = tonumber(redis.call('GET', K .. 'boards') or 0),
+  top = top, news = news, gone = gone, boards = tonumber(redis.call('GET', K .. 'boards') or 0),
 })`,
 
   // shown, when a player who is still remembered was last here
@@ -228,7 +240,7 @@ function readTrip(fields) {
     player: player ?? null,
     wide: wide === "true",
     start: Number(start),
-    begun: Number(begun),
+    begun: Number(begun ?? at),
     releases: JSON.parse(releases),
     step: Number(step),
     done: Boolean(done),
@@ -247,6 +259,7 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
   const call = (name, ...args) => redis[`orrery${name}`](K, dayOf(now()), ...args);
 
   return {
+    about: async (id) => parsed(await call("About", id)),
     find: async (token) => parsed(await call("Find", token, KEEP, now())),
     register: async ({ id, token, name, nameId }) => parsed(await call("Register", id, token, name, nameId, KEEP, now())),
     rename: async (id, name, nameId) => parsed(await call("Rename", id, name, nameId, KEEP)),
@@ -270,7 +283,7 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
       return fields.seed ? { id, ...readTrip(fields) } : null;
     },
     async begin(id, player, { wide, start }) {
-      const flat = await call("Begin", id, player, String(wide), start, now());
+      const flat = await call("Begin", id, player, String(wide), start, now(), TRIP_LIFE);
       return flat ? { id, ...readTrip(pairs(flat)) } : null;
     },
     hold: async (id, releases, step) => void (await call("Hold", id, JSON.stringify(releases), step)),
@@ -285,7 +298,7 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
       const time = now();
       const seats = changes.map((s) => ({ ...s, value: String(rankToday(s.score, s.at ?? time)) }));
       const seen = JSON.parse(await call("Update", time, JSON.stringify(seats), JSON.stringify(news), TOP, 2 * DAY));
-      return { ...NOBODY, ...seen, top: list(seen.top), news: list(seen.news) };
+      return { ...NOBODY, ...seen, top: list(seen.top), news: list(seen.news), gone: list(seen.gone) };
     },
     ranks: async (ids) => list(JSON.parse(await call("Ranks", JSON.stringify(ids)))),
     board: async () => list(JSON.parse(await call("Board", SHOWN, now() - KEEP))),

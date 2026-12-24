@@ -316,6 +316,11 @@ dialog::backdrop {
   text-wrap: pretty;
 }
 
+/* Always there, so that a screen reader hears it fill. */
+#forget-later:empty {
+  margin-top: -16px;
+}
+
 [data-joining] #play {
   opacity: 0.7;
 }
