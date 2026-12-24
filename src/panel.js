@@ -2,7 +2,8 @@
 // touches the rows that change, and never asks the browser where anything is, so it
 // costs the game nothing.
 
-const WORDS = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", offline: "Offline", demo: "Demo" };
+const WORDS = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", paused: "Paused", offline: "Offline", demo: "Demo" };
+const NOBODY = { connecting: "", paused: "Tap or click to see who is here.", offline: "Scores stay on this device." };
 const STATES = { playing: "flying now", idle: "idle", disconnected: "lost their connection", gone: "not here now" };
 const SAID = 3200; // how long a piece of news stays
 
@@ -47,7 +48,7 @@ export function createPanel({ store, quiet }) {
 
     const empty = panel.querySelector(".empty");
     empty.hidden = view.top.length > 0;
-    set(empty, status === "offline" ? "Scores stay on this device." : status === "connecting" ? "" : "No trips yet today.");
+    set(empty, NOBODY[status] ?? "No trips yet today.");
     const own = panel.querySelector(".own");
     own.hidden = Boolean(mine) || !below?.rank;
     if (!own.hidden) set(own, `You are ${place(below.rank)} with ${below.score}`);
@@ -167,7 +168,7 @@ export function createPanel({ store, quiet }) {
     set status(value) {
       status = value;
       // What was true a while ago isn't live any more.
-      if (status === "offline") {
+      if (status === "offline" || status === "paused") {
         view = { here: 0, playing: 0, players: 0, top: [] };
         below = null;
       }

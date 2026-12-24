@@ -272,6 +272,29 @@ test("a server that never answers is called offline in the end", async ({ page }
   await play(page, "Meera");
 });
 
+test("a page left alone says it is paused, and goes on at a touch", async ({ page, browser, baseURL }) => {
+  await page.clock.install();
+  await page.goto("/");
+  await play(page, "Asha");
+  await flyOnce(page);
+  await page.locator("#home").click();
+  await expect(word(page)).toHaveText("Live");
+  await page.clock.fastForward("11:00");
+  await expect(word(page)).toHaveText("Paused", { timeout: 20000 });
+  await expect(count(page)).toBeHidden();
+  await expect(rows(page)).toHaveCount(0);
+  await expect(page.locator("#live .empty")).toHaveText("Tap or click to see who is here.");
+  // Somebody comes while nobody is looking.
+  const other = await newcomer(browser, baseURL);
+  await play(other, "Kabir");
+  await expect(word(page)).toHaveText("Paused");
+  await page.locator("h1").dispatchEvent("pointermove");
+  await expect(word(page)).toHaveText("Live");
+  await expect(names(page)).toHaveText(["Asha", "Kabir"]);
+  await expect(count(page)).toHaveText("1 playing");
+  await other.context().close();
+});
+
 test("sending a score by hand does nothing", async ({ page, server }) => {
   await page.goto("/");
   await play(page);

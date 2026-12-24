@@ -6,6 +6,7 @@
 //   connecting    the first try
 //   live          connected, and told about everything as it happens
 //   reconnecting  the connection dropped a moment ago
+//   paused        hung up, because nobody is looking; any touch goes on
 //   offline       no server, or none that answers
 //   demo          connected to a server full of pretend players
 
@@ -50,7 +51,8 @@ export function createLive({ address, store }) {
   function look() {
     let next = "offline";
     if (line && !stale) next = demo ? "demo" : "live";
-    else if (address && !resting && performance.now() - lostAt < GIVE_UP) next = tries || me || stale ? "reconnecting" : "connecting";
+    else if (resting) next = "paused";
+    else if (address && performance.now() - lostAt < GIVE_UP) next = tries || me || stale ? "reconnecting" : "connecting";
     if (next === status) return;
     status = next;
     emit("status", status);

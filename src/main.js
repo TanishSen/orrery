@@ -327,6 +327,8 @@ window.addEventListener("pointerdown", (event) => {
   if (event.button || event.target.closest("button, a, form, dialog, [data-board]")) return;
   press();
 });
+// Somebody who only watches is still there.
+window.addEventListener("pointermove", () => live.touch(), { passive: true });
 window.addEventListener("keydown", (event) => {
   if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
   live.touch();

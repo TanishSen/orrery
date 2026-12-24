@@ -930,6 +930,9 @@ footer :is(a, button) {
   .over button {
     min-height: 44px;
   }
+  [data-mode="over"] #live {
+    top: calc(10px + env(safe-area-inset-top));
+  }
   [data-mode="over"] footer {
     display: none;
   }
