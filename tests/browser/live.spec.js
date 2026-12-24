@@ -11,6 +11,21 @@ const newcomer = async (browser, baseURL, options = {}) => {
 const mode = (page) => page.locator("html");
 const names = (page) => rows(page).locator(".who");
 
+// Takes the connection away, and gives it back.
+const cut = (page) =>
+  page.evaluate(() => {
+    globalThis.Real = WebSocket;
+    globalThis.WebSocket = function () {
+      throw new Error("no network");
+    };
+    dispatchEvent(new Event("offline"));
+  });
+const mend = (page) =>
+  page.evaluate(() => {
+    globalThis.WebSocket = globalThis.Real;
+    dispatchEvent(new Event("online"));
+  });
+
 test("nobody can start without a name", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Play", exact: true }).click();
@@ -129,23 +144,14 @@ test("a trip goes on through a lost connection, and still counts", async ({ page
   await playTo(page, 1);
   await expect(word(page)).toHaveText("Live");
   // The line is cut, and nobody answers for a while.
-  await page.evaluate(() => {
-    globalThis.Real = WebSocket;
-    globalThis.WebSocket = function () {
-      throw new Error("no network");
-    };
-    dispatchEvent(new Event("offline"));
-  });
+  await cut(page);
   await expect(word(page)).toHaveText("Reconnecting");
   await expect(count(page)).toBeHidden();
   const before = await page.evaluate(() => globalThis.orrery.game.time);
   await playTo(page, 4);
   expect(await page.evaluate(() => globalThis.orrery.game.time)).toBeGreaterThan(before);
   const score = await page.evaluate(() => globalThis.orrery.game.score);
-  await page.evaluate(() => {
-    globalThis.WebSocket = globalThis.Real;
-    dispatchEvent(new Event("online"));
-  });
+  await mend(page);
   await expect(word(page)).toHaveText("Live");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).locator(".points")).toHaveText(String(score));
@@ -158,20 +164,68 @@ test("a trip that ends offline is counted when the line is back", async ({ page 
   await page.goto("/");
   await play(page);
   await playTo(page, 1);
-  await page.evaluate(() => {
-    globalThis.Real = WebSocket;
-    globalThis.WebSocket = function () {
-      throw new Error("no network");
-    };
-    dispatchEvent(new Event("offline"));
-  });
+  await cut(page);
   await flyOnce(page, 3);
   await expect(page.locator("#place")).toHaveText("This trip will count when you are connected again.");
-  await page.evaluate(() => {
-    globalThis.WebSocket = globalThis.Real;
-    dispatchEvent(new Event("online"));
-  });
+  await mend(page);
   await expect(page.locator("#place")).toHaveText("You are 1st today and 1st of all time.");
+});
+
+test("a trip begun while the line was down counts too", async ({ page }) => {
+  await page.goto("/");
+  await play(page);
+  await flyOnce(page);
+  await expect(page.locator("#place")).toHaveText(/1st today/);
+  await cut(page);
+  await page.getByRole("button", { name: "Fly again" }).click();
+  await flyOnce(page, 4);
+  await expect(page.locator("#place")).toHaveText("This trip will count when you are connected again.");
+  const score = await page.locator("#final").textContent();
+  await mend(page);
+  // The server takes as long to check it as it took to fly.
+  await expect(page.locator("#place")).toHaveText("You are 1st today and 1st of all time.", { timeout: 25000 });
+  await expect(rows(page).locator(".points")).toHaveText(score);
+});
+
+test("a trip counts when the line drops before the answer comes", async ({ page }) => {
+  let drop = true;
+  await page.routeWebSocket("**/live", (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((text) => {
+      if (!drop || JSON.parse(text).t !== "over") return ws.send(text);
+      drop = false;
+      ws.close();
+    });
+  });
+  await page.goto("/");
+  await play(page);
+  await flyOnce(page);
+  await expect(page.locator("#place")).toHaveText("You are 1st today and 1st of all time.");
+  expect(drop).toBe(false);
+});
+
+test("somebody who plays before the server has answered is counted", async ({ page }) => {
+  await page.routeWebSocket("**/live", (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((text) => setTimeout(() => server.send(text), 700));
+  });
+  await page.goto("/");
+  await play(page);
+  await flyOnce(page);
+  await expect(page.locator("#place")).toHaveText("You are 1st today and 1st of all time.");
+});
+
+test("a new name picked while the line was down is kept", async ({ page }) => {
+  await page.goto("/");
+  await play(page);
+  await flyOnce(page);
+  await page.locator("#home").click();
+  if (await page.locator("#players").evaluate((d) => d.open)) await page.locator("#players button").click();
+  await cut(page);
+  await play(page, "Meera");
+  await mend(page);
+  await expect(names(page)).toHaveText(["Meera"]);
+  await expect(word(page)).toHaveText("Live");
 });
 
 test("without a live server the game says so, and keeps scores here", async ({ page }) => {
@@ -200,6 +254,13 @@ test("with storage switched off, a player lasts for the visit", async ({ page })
   await page.getByRole("button", { name: "Fly again" }).click();
   await expect(mode(page)).toHaveAttribute("data-mode", "play");
   await expect(rows(page)).toHaveCount(1);
+  // They are still themselves on another line.
+  await cut(page);
+  await expect(word(page)).toHaveText("Reconnecting");
+  await mend(page);
+  await expect(word(page)).toHaveText("Live");
+  await expect(names(page)).toHaveText(["Meera"]);
+  await expect(page.locator("#live .mine")).toHaveCount(1);
 });
 
 test("a server that never answers is called offline in the end", async ({ page }) => {
@@ -264,6 +325,48 @@ test("somebody can ask to be forgotten", async ({ page, server }) => {
   expect(await page.evaluate(() => localStorage.getItem("orrery.token"))).toBeNull();
   await play(page);
   await expect(rows(page)).toHaveCount(1);
+});
+
+const forget = async (page) => {
+  await page.locator("#about").click();
+  await page.locator("#forget").click();
+};
+
+test("somebody forgotten in one tab is forgotten in the others", async ({ page, context, server }) => {
+  await page.goto("/");
+  await play(page);
+  await flyOnce(page);
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(other.locator("#live .mine")).toHaveText(/Asha/);
+  await forget(other);
+  await expect(rows(page)).toHaveCount(0);
+  await expect(nameField(page)).toHaveValue("");
+  await expect(word(page)).toHaveText("Live");
+  await page.waitForTimeout(1500); // long enough for either to ask for the name again
+  expect(await server.store.taken(["asha"])).toEqual([false]);
+  expect(await server.store.board()).toEqual([]);
+});
+
+test("somebody who asks to be forgotten without a connection is forgotten later", async ({ page, server }) => {
+  await page.goto("/");
+  await play(page);
+  await flyOnce(page);
+  await expect(page.locator("#place")).toHaveText(/1st today/);
+  await page.locator("#home").click();
+  if (await page.locator("#players").evaluate((d) => d.open)) await page.locator("#players button").click();
+  await cut(page);
+  await forget(page);
+  await expect(page.locator("#forget-later")).toBeVisible();
+  await expect(nameField(page)).toHaveValue("");
+  expect(await server.store.taken(["asha"])).toEqual([true]);
+  await page.reload(); // even if the page is loaded again first
+  await expect(rows(page)).toHaveCount(0);
+  await expect.poll(() => server.store.taken(["asha"])).toEqual([false]);
+  expect(await server.store.board()).toEqual([]);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("orrery.token"))).toBeNull();
+  await play(page, "Meera");
+  await expect(names(page)).toHaveText(["Meera"]);
 });
 
 test.describe("a server that asks everybody to connect again", () => {

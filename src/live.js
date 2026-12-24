@@ -16,6 +16,7 @@ const GIVE_UP = 12_000; // after this long without a line, say so
 const WAITS = [300, 1000, 2000, 5000, 10_000, 20_000, 30_000];
 const HIDDEN = 30_000; // a tab in the background hangs up after this long
 const ASLEEP = 10 * 60_000; // and so does one that nobody touches
+const FORGOTTEN = 4001; // why the server hung up
 
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -32,6 +33,8 @@ export function createLive({ address, store }) {
   let demo = false;
   let resting = false; // hung up on purpose, because nobody is looking
   let me = null;
+  let secret = null; // kept here as well, because storage can be switched off
+  let leaving = Boolean(store.get("forget")); // asked to be forgotten, and not yet heard that it is done
   let wanted = ""; // the name to ask for as soon as there is somebody to ask
   let ticket = null; // the seed for the next game, from the server
   let trip = null; // the game the server is following
@@ -40,7 +43,9 @@ export function createLive({ address, store }) {
   let doing = "title";
 
   const emit = (type, value) => hears[type]?.(value);
-  const say = (message) => line?.readyState === 1 && line.send(JSON.stringify(message));
+  const open = () => line?.readyState === 1;
+  const say = (message) => open() && line.send(JSON.stringify(message));
+  const token = () => store.get("token") ?? secret ?? undefined;
 
   function look() {
     let next = "offline";
@@ -53,7 +58,7 @@ export function createLive({ address, store }) {
 
   // --- The line -------------------------------------------------------------
 
-  function open() {
+  function connect() {
     clearTimeout(retry);
     if (!address || trying || resting) return;
     let socket;
@@ -66,8 +71,7 @@ export function createLive({ address, store }) {
     }
     const slow = setTimeout(() => socket.close(), 10_000);
     socket.onopen = () => {
-      const token = store.get("token") ?? undefined;
-      socket.send(JSON.stringify({ t: "hello", v: VERSION, token, game: trip?.game ?? ticket?.id }));
+      socket.send(JSON.stringify({ t: "hello", v: VERSION, token: token(), game: trip?.game ?? ticket?.id }));
     };
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data);
@@ -79,8 +83,9 @@ export function createLive({ address, store }) {
       }
       if (socket === line) heard[message.t]?.(message);
     };
-    socket.onclose = () => {
+    socket.onclose = ({ code }) => {
       clearTimeout(slow);
+      if (code === FORGOTTEN && socket === line) forgotten();
       if (socket === trying) {
         trying = null;
         if (!line) again();
@@ -114,7 +119,7 @@ export function createLive({ address, store }) {
     if (resting) return;
     clearTimeout(retry);
     const wait = WAITS[Math.min(tries++, WAITS.length - 1)];
-    retry = setTimeout(open, wait * (0.7 + Math.random() * 0.6)); // so that not everybody comes back at once
+    retry = setTimeout(connect, wait * (0.7 + Math.random() * 0.6)); // so that not everybody comes back at once
     setTimeout(look, GIVE_UP + 50);
   }
 
@@ -134,7 +139,7 @@ export function createLive({ address, store }) {
     tries = 0;
     lostAt = performance.now();
     look();
-    open();
+    connect();
   }
 
   // --- What the server says -------------------------------------------------
@@ -143,19 +148,25 @@ export function createLive({ address, store }) {
     welcome(message) {
       demo = message.demo;
       stale = message.stale;
-      if (!message.me && store.get("token")) store.remove("token"); // it has forgotten us
-      know(message.me);
+      // The name asked for while there was no line, or the old one if the server has
+      // lost us.
+      const name = wanted || (message.me ? "" : (me?.name ?? ""));
+      if (leaving && !message.me) nobody();
+      know(leaving ? null : message.me);
       if (trip && message.game.id !== trip.game) {
         const { run } = trip;
         trip = null;
-        emit("void", { run });
+        // It may have ended just as the line did, and count all the same.
+        if (message.over) emit("over", { run, score: message.over.score, me });
+        else emit("void", { run });
       }
       if (!trip) deal(message.game);
       look();
       emit("board", message.board);
       emit("live", message.live);
-      if (me && (!wanted || wanted === me.name)) resend();
-      else if (wanted) say({ t: "join", name: wanted });
+      if (leaving) return say({ t: "forget" });
+      if (me) resend();
+      if (name && name !== me?.name) ask(name);
     },
     live: (message) => emit("live", message),
     board: (message) => emit("board", message.players),
@@ -166,9 +177,10 @@ export function createLive({ address, store }) {
       if (stale) setTimeout(look, GIVE_UP + 50);
       look();
     },
-    turn: () => open(), // the server is about to hang up, so open another line first
+    turn: () => connect(), // the server is about to hang up, so open another line first
     joined(message) {
-      if (message.token) store.set("token", message.token);
+      if (message.token) store.set("token", (secret = message.token));
+      wanted = "";
       know(message.me);
       resend();
       settle({ me });
@@ -178,6 +190,14 @@ export function createLive({ address, store }) {
       if (!settle(message)) emit("refused", message);
     },
     again: () => trip && ((trip.told = 0), tell()),
+    // The server heard late that the trip had begun, and checks it no faster than it
+    // can have been flown.
+    wait({ game, ms }) {
+      if (trip?.game !== game) return;
+      trip.told = 0;
+      trip.held = performance.now() + ms;
+      setTimeout(() => trip?.game === game && tell(), ms + 50);
+    },
     over(message) {
       const run = trip?.game === message.game ? trip.run : null;
       if (run) trip = null;
@@ -192,17 +212,40 @@ export function createLive({ address, store }) {
       if (run) emit("void", { run, reason: message.reason });
     },
     forgotten(message) {
-      trip = null;
-      know(null);
+      const name = wanted; // a new one, if they are already playing again
+      nobody();
       deal(message.next);
-      emit("forgotten");
+      if (name) ask(name);
     },
   };
 
   function know(player) {
     me = player;
-    if (me) wanted = me.name;
     emit("me", me);
+  }
+
+  function ask(name) {
+    wanted = name;
+    say({ t: "join", name });
+  }
+
+  // The server knows nothing about this browser any more.
+  function nobody() {
+    const run = trip?.run;
+    leaving = false;
+    secret = trip = null;
+    wanted = "";
+    store.remove("token");
+    store.remove("forget");
+    know(null);
+    if (run) emit("void", { run });
+  }
+
+  // They asked for that in another tab, or their name was taken away.
+  function forgotten() {
+    if (!me && !token()) return;
+    nobody();
+    emit("forgotten");
   }
 
   function deal({ id, seed }) {
@@ -223,7 +266,7 @@ export function createLive({ address, store }) {
   // Tells the server what it doesn't know yet about the trip.
   function tell() {
     const { game, run, step, told } = trip;
-    if (!me || line?.readyState !== 1) return;
+    if (!me || !open() || performance.now() < trip.held) return;
     say({ t: "fly", game, from: told, releases: run.releases.slice(told), step });
     trip.told = run.releases.length;
   }
@@ -238,8 +281,9 @@ export function createLive({ address, store }) {
   }
 
   const connected = async (ms) => {
-    for (const end = performance.now() + ms; !line && address && performance.now() < end; ) await pause(40);
-    return Boolean(line);
+    const ready = () => Boolean(line) && !leaving;
+    for (const end = performance.now() + ms; !ready() && address && performance.now() < end; ) await pause(40);
+    return ready();
   };
 
   const live = {
@@ -280,7 +324,7 @@ export function createLive({ address, store }) {
     // The game with this run has begun. Only a game with the server's seed counts.
     begin(run, step) {
       if (!ticket || ticket.seed !== run.seed) return false;
-      trip = { game: ticket.id, run, step, told: 0 };
+      trip = { game: ticket.id, run, step, told: 0, held: 0 };
       ticket = null;
       say({ t: "start", game: trip.game, wide: run.wide, start: run.start });
       return true;
@@ -297,10 +341,18 @@ export function createLive({ address, store }) {
     follows: (run) => trip?.run === run,
 
     touch: wake,
+    // Asks the server to forget this player. Returns false if that has to wait until
+    // there is a line again.
     forget() {
       wanted = "";
-      store.remove("token");
-      say({ t: "forget" });
+      if (!me && !token()) return true;
+      leaving = true;
+      store.set("forget", "1");
+      if (me) say({ t: "forget" });
+      else if (open()) return true; // it is being done already
+      const now = open();
+      know(null);
+      return now;
     },
     // What the player is looking at: "title", "play" or "over".
     set doing(value) {
@@ -309,7 +361,7 @@ export function createLive({ address, store }) {
   };
 
   if (address) {
-    open();
+    connect();
     setInterval(() => {
       const still = performance.now() - touched;
       if (still > ASLEEP) return hangUp();
@@ -327,12 +379,17 @@ export function createLive({ address, store }) {
     addEventListener("offline", lost);
     addEventListener("online", () => {
       tries = 0;
-      open();
+      connect();
     });
-    // Another tab has just been given a name, so this one is the same player.
-    addEventListener("storage", ({ key, newValue }) => key === "orrery.token" && newValue && !me && open());
+    // Another tab has just been given a name, so this one is the same player. Or it
+    // has been forgotten, and then so has this one.
+    addEventListener("storage", ({ key, newValue }) => {
+      if (key !== "orrery.token") return;
+      if (!newValue) forgotten();
+      else if (!me) connect();
+    });
     // Coming back to a page the browser had put away.
-    addEventListener("pageshow", ({ persisted }) => persisted && !line && open());
+    addEventListener("pageshow", ({ persisted }) => persisted && !line && connect());
   }
   return live;
 }

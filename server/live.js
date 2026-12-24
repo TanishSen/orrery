@@ -15,6 +15,7 @@ export const VERSION = 1;
 export const LARGEST = 64 * 1024; // of one message, in bytes. A long trip is about 20 KB
 const STEPS = 120; // a second
 const MILESTONE = 25; // points between one mention and the next
+const STRETCH = 100 * STEPS; // flown again in one go, before anybody else gets a turn
 
 const TIMES = {
   flush: 300, // changes are gathered for this long before everybody hears
@@ -37,6 +38,7 @@ const LIMITS = {
 
 const hash = (text) => createHash("sha256").update(text).digest("hex");
 const whole = (n, most) => Number.isInteger(n) && n >= 0 && n <= most;
+const breathe = () => new Promise((done) => setImmediate(done));
 const hangUp = (socket) => (socket.terminate ? socket.terminate() : socket.close());
 
 export function createLive({ store, demo = false, times = {}, limits = {}, log = console.error, now = Date.now }) {
@@ -46,6 +48,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
   let seen = NOBODY; // the newest thing everybody should see
   let sent = ""; // what the browsers have
   let news = [];
+  let unheard = []; // news that everybody is about to be told
   let stale = false; // the store can't be reached
   let deaf = null; // a promise while listening is being set up, and what stops it
   let refreshing = null;
@@ -66,10 +69,12 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
     flushing = flushing.then(async () => {
       const batch = [...changes.values()];
       const told = news;
+      const day = dayOf(now());
       changes = new Map();
       news = [];
       try {
-        const next = await store.update(batch, told);
+        // A score from just before midnight isn't one of today's.
+        const next = await store.update(batch.map((c) => (c.day === day ? c : { ...c, score: 0 })), told);
         setStale(false);
         const fresh = next.news.length || plain(next) !== plain(seen);
         show(next);
@@ -86,22 +91,43 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
 
   const plain = ({ v, news: _, ...rest }) => JSON.stringify(rest);
 
+  // However many servers there are, nobody is told more often than every `flush`.
+  let telling = null;
+  let toldAt = -Infinity;
   function show(next) {
     if (next.v <= seen.v) return;
     if (next.boards !== seen.boards) tellBoard();
     seen = next;
-    const { v, boards, ...view } = next;
+    unheard.push(...next.news);
+    telling ??= setTimeout(tell, Math.max(0, toldAt + T.flush - performance.now()));
+    tellRanks();
+  }
+
+  function tell() {
+    telling = null;
+    toldAt = performance.now();
+    const { v, boards, ...view } = { ...seen, news: unheard.slice(-8) };
+    unheard = [];
     const text = JSON.stringify({ t: "live", ...view });
     if (text === sent) return;
     sent = text;
     for (const conn of conns) if (conn.greeted) conn.write(text);
-    tellRanks();
   }
 
   function setStale(value) {
     if (stale === value) return;
     stale = value;
     for (const conn of conns) if (conn.greeted) conn.send({ t: "stale", stale });
+    if (stale) return;
+    // The browsers may have cleared everything meanwhile, so they get it all again.
+    sent = "";
+    for (const conn of conns) conn.rank = "";
+    tellBoard();
+  }
+
+  // Signs a player out wherever they are still connected.
+  function dismiss(id) {
+    for (const conn of conns) if (conn.player?.id === id) conn.socket.close(4001, "Forgotten");
   }
 
   async function tellBoard() {
@@ -134,7 +160,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
 
   // Listens to the other servers while anybody is here.
   function wake() {
-    deaf ??= store.subscribe(show, () => conns.size && !stale && flush()).catch((error) => {
+    deaf ??= store.subscribe((said) => (said.gone ? dismiss(said.gone) : show(said)), () => conns.size && !stale && flush()).catch((error) => {
       log("Orrery live, listening:", error);
       deaf = null;
       setStale(true);
@@ -174,7 +200,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
   // Yesterday's best doesn't count towards today.
   function newDay(conn) {
     const day = dayOf(now());
-    if (conn.day !== day) Object.assign(conn, { day, score: 0 });
+    if (conn.day !== day) Object.assign(conn, { day, score: 0, scoredAt: now() });
   }
 
   function sit(conn, { state = doing(conn), fresh = false } = {}) {
@@ -185,7 +211,9 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
       conn: conn.id,
       state,
       run: conn.trip?.game.score ?? 0,
-      score: Math.max(conn.score, was?.score ?? 0),
+      score: conn.score,
+      at: conn.scoredAt,
+      day: conn.day,
       lease: state === "disconnected" ? T.grace : T.lease,
       fresh: fresh || Boolean(was?.fresh),
     });
@@ -199,13 +227,47 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
     return { id: game.id, seed: game.seed };
   }
 
-  // The game a browser already has, if it may go on with it.
+  // The game a browser already has, if it may go on with it. It may have ended just
+  // as the last connection did, and then the player hasn't heard how it went.
   async function keep(conn, id) {
     const game = typeof id === "string" && id.length < 40 ? await store.trip(id) : null;
-    if (!game || (game.player && game.player !== conn.player?.id)) return issue(conn);
+    const mine = game && (!game.player || game.player === conn.player?.id);
+    if (!mine || game.done) {
+      const over = mine && game.score !== null ? { game: id, score: game.score } : undefined;
+      return { game: await issue(conn), over };
+    }
     conn.game = game;
-    return { id: game.id, seed: game.seed };
+    return { game: { id: game.id, seed: game.seed } };
   }
+
+  // Writes down how far a trip has got, so that it can only go on from there.
+  async function park(conn) {
+    const { trip, game } = conn;
+    conn.trip = null;
+    if (trip) await store.hold(game.id, trip.releases, trip.now);
+  }
+
+  // Flies a trip on, a stretch at a time. Returns false if it could not have happened.
+  async function flyOn(trip, until) {
+    for (;;) {
+      if (!trip.fly(Math.min(until, trip.now + STRETCH))) return false;
+      if (trip.now >= until || trip.result) return true;
+      await breathe();
+    }
+  }
+
+  // Notes a score, and says so when it is worth mentioning.
+  function scored(conn, score, quietly = false) {
+    newDay(conn);
+    if (score > conn.score) Object.assign(conn, { score, scoredAt: now() });
+    const mark = Math.floor(score / MILESTONE);
+    if (mark <= conn.marks) return;
+    conn.marks = mark;
+    if (!quietly) news.push({ kind: "mark", id: conn.player.id, name: conn.player.name, score: mark * MILESTONE });
+  }
+
+  // How many steps can have been flown since then, with a little to spare.
+  const possible = (since) => ((now() - since) / 1000) * STEPS * 1.02 + 3 * STEPS;
 
   async function giveUp(conn, reason) {
     const { id } = conn.game;
@@ -219,13 +281,13 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
     async hello(conn, { token, game }) {
       if (conn.greeted) return;
       conn.player = typeof token === "string" ? await store.find(hash(token)) : null;
-      const next = await keep(conn, game);
+      const { game: next, over } = await keep(conn, game);
       if (conn.player) news.push({ kind: "join", id: conn.player.id, name: conn.player.name });
       if (conn.player) sit(conn, { fresh: true });
       const [board] = await Promise.all([store.board(), flush()]);
       const { v, boards, news: _, ...view } = seen;
       conn.greeted = true;
-      conn.send({ t: "welcome", version: VERSION, demo, stale, me: conn.player, game: next, board, live: view });
+      conn.send({ t: "welcome", version: VERSION, demo, stale, me: conn.player, game: next, over, board, live: view });
       tellRanks();
     },
 
@@ -263,12 +325,20 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
       if (!conn.player || conn.game?.id !== game) return;
       if (conn.trip) return;
       if (!isStart({ seed: conn.game.seed, wide, start })) return conn.strike();
+      if (start > possible(conn.game.at)) return giveUp(conn, "That trip could not be checked.");
+      for (const other of conns) if (other !== conn && other.game?.id === game) await park(other);
       const begun = await store.begin(game, conn.player.id, { wide, start });
       if (!begun) return giveUp(conn, "That game was already used.");
       conn.game = begun;
-      conn.trip = new Trip(begun);
+      // Whatever was flown on an earlier connection stays as it was.
+      const trip = new Trip(begun);
+      trip.releases = begun.releases;
+      if (!(await flyOn(trip, begun.step))) return giveUp(conn, "That trip could not be checked.");
+      conn.trip = trip;
+      scored(conn, trip.game.score, true);
       conn.flownAt = conn.busyAt = now();
       conn.resting = false;
+      if (trip.result) return finish(conn, trip);
       sit(conn, { fresh: true });
     },
 
@@ -277,7 +347,8 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
     async fly(conn, { game, from, releases, step }) {
       const { trip } = conn;
       if (!trip || conn.game.id !== game) return;
-      if (!whole(from, MOST_RELEASES) || !whole(step, HOUR) || !Array.isArray(releases)) return conn.strike();
+      if (!whole(from, MOST_RELEASES) || !whole(step, Number.MAX_SAFE_INTEGER) || !Array.isArray(releases)) return conn.strike();
+      if (step > HOUR) return giveUp(conn, "That trip was too long to check.");
       const known = trip.releases.length;
       if (from > known) return conn.send({ t: "again", game });
       const more = releases.slice(known - from);
@@ -291,25 +362,19 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
         return good;
       });
       if (!same || !inOrder || known + more.length > MOST_RELEASES) return giveUp(conn, "That trip could not be checked.");
-      // Nobody can have flown for longer than the game has existed.
-      if (step > ((now() - conn.game.at) / 1000) * STEPS * 1.02 + 3 * STEPS) {
-        return giveUp(conn, "That trip was faster than the comet can fly.");
-      }
+      // Nobody can have flown for longer than it is since they began. The news of that
+      // can be late, when a connection was lost just then, so this only has to wait.
+      const early = step - Math.max(0, trip.start) - possible(conn.game.begun);
+      if (early > 0) return conn.send({ t: "wait", game, ms: Math.ceil((early / STEPS) * 1000) });
 
       const before = trip.game.score;
       trip.releases.push(...more);
-      if (!trip.fly(step)) return giveUp(conn, "That trip could not be checked.");
+      const flown = await flyOn(trip, step);
+      if (conn.trip !== trip) return; // it goes on over another connection
+      if (!flown) return giveUp(conn, "That trip could not be checked.");
       if (more.length) conn.flownAt = conn.busyAt = now();
       const { score } = trip.game;
-      if (score > before) {
-        newDay(conn);
-        conn.score = Math.max(conn.score, score);
-        const mark = Math.floor(score / MILESTONE);
-        if (mark > conn.marks) {
-          conn.marks = mark;
-          news.push({ kind: "mark", id: conn.player.id, name: conn.player.name, score: mark * MILESTONE });
-        }
-      }
+      if (score > before) scored(conn, score);
       if (trip.result) return finish(conn, trip);
       if (score > before || more.length) sit(conn);
     },
@@ -327,7 +392,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
       conn.score = conn.marks = 0;
       changes.delete(conn.id);
       await store.forget(id);
-      for (const other of conns) if (other.player?.id === id) other.socket.close(4001, "Forgotten");
+      dismiss(id); // the store tells the other servers
       conn.send({ t: "forgotten", next: await issue(conn) });
       flush();
     },
@@ -345,6 +410,8 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
     sit(conn);
     await flush(); // so that today's place is right
     const me = await store.finish(id, conn.player.id, trip.result);
+    // It may have been paused for hours. Or another connection was first, which is fine.
+    if (!me && !(await store.trip(id))?.done) return giveUp(conn, "That trip was open for too long.");
     if (me) conn.player = me;
     conn.send({ t: "over", game: id, score: trip.result.score, me: me ?? conn.player, next: await issue(conn) });
     flush();
@@ -365,6 +432,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
       trip: null, // the game being flown
       day: "",
       score: 0, // the best on this connection today
+      scoredAt: 0,
       marks: 0,
       flown: false,
       resting: false,
@@ -439,6 +507,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
             conns.delete(conn);
             if (conn.player) {
               sit(conn, { state: "disconnected" });
+              await park(conn).catch((error) => log("Orrery live, leaving:", error));
               await flush();
             }
             if (!conns.size) await rest();
@@ -461,6 +530,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
       for (const conn of conns) hangUp(conn.socket);
       await flushing;
       clearTimeout(waiting);
+      clearTimeout(telling);
       clearTimeout(ranking);
       await rest();
     },

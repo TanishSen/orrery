@@ -139,7 +139,57 @@ for (const [kind, make] of Object.entries(makers)) {
       assert.equal(ends.filter(Boolean).length, 1);
       const me = await store.find("secret-Asha");
       assert.deepEqual([me.trips, me.best, me.catches, me.grazes, me.rank], [1, 9, 4, 1, 1]);
-      assert.equal(await store.trip("t"), null);
+      const over = await store.trip("t");
+      assert.deepEqual([over.done, over.score, over.player], [true, 9, "id-Asha"]);
+      assert.equal(await store.begin("t", "id-Asha", { wide: true, start: 12 }), null);
+      assert.equal(await store.trip("nothing"), null);
+    });
+
+    test("a trip remembers when it began and how far it got", async () => {
+      const { clock, store } = await setUp("Asha");
+      await store.openTrip({ id: "t", seed: 7, at: clock.time });
+      const began = (clock.time += 5000);
+      const begin = () => store.begin("t", "id-Asha", { wide: true, start: -1 });
+      assert.deepEqual((({ begun, releases, step }) => [begun, releases, step])(await begin()), [began, [], 0]);
+      await store.hold("t", [120, 240], 300);
+      await store.hold("t", [120], 200); // late news from an older connection
+      await store.hold("nothing", [1], 2);
+      clock.time += 5000;
+      assert.deepEqual((({ begun, releases, step }) => [begun, releases, step])(await begin()), [began, [120, 240], 300]);
+      assert.equal(await store.trip("nothing"), null);
+    });
+
+    test("two who reach a score in the same moment stay in the order they got there", async () => {
+      const { clock, store, sit } = await setUp("Asha", "Ravi");
+      const at = clock.time - 300;
+      for (const [first, second] of [["Asha", "Ravi"], ["Ravi", "Asha"]]) {
+        clock.time += DAY;
+        const { top } = await store.update([sit(second, { score: 8, at: at + 100 }), sit(first, { score: 8, at })]);
+        assert.deepEqual(top.map((p) => p.name), [first, second]);
+      }
+    });
+
+    test("what is seen later is always newer, even if the count is lost", async () => {
+      const { clock, store } = await setUp();
+      const { v } = await store.update();
+      assert.ok((await store.update()).v > v);
+      assert.ok(v >= clock.time);
+    });
+
+    test("players who stay away for a year leave the all-time board", async () => {
+      const { clock, store } = await setUp("Asha", "Ravi");
+      for (const name of ["Asha", "Ravi"]) {
+        await store.openTrip({ id: name, seed: 1, at: 0 });
+        await store.begin(name, `id-${name}`, { wide: true, start: -1 });
+        await store.finish(name, `id-${name}`, flight(name === "Asha" ? 20 : 9));
+      }
+      clock.time += KEEP - 1000;
+      await store.find("secret-Ravi");
+      clock.time += 2000;
+      await store.update();
+      assert.deepEqual((await store.board()).map((p) => p.name), ["Ravi"]);
+      assert.equal((await store.find("secret-Ravi")).rank, 1);
+      assert.deepEqual(await store.taken(["asha"]), [false]);
     });
 
     test("the all-time board keeps each player's best trip", async () => {
@@ -185,6 +235,18 @@ for (const [kind, make] of Object.entries(makers)) {
       assert.deepEqual(all, [false, false, false, true, true]);
       assert.equal(await store.tooMany("join", "elsewhere", 3, 60), false);
       assert.equal(await store.salt(), await store.salt());
+    });
+
+    test("everybody is told when a player is forgotten or a name is removed", async () => {
+      const { store } = await setUp("Asha", "Ravi");
+      const heard = [];
+      const stop = await store.subscribe((said) => heard.push(said));
+      await store.forget("id-Asha");
+      await store.remove("ravi");
+      await store.remove("nobody");
+      await new Promise((done) => setTimeout(done, 60));
+      await stop();
+      assert.deepEqual(heard, [{ gone: "id-Asha" }, { gone: "id-Ravi" }]);
     });
 
     test("whoever is listening hears what is published", async () => {

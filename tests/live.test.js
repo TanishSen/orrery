@@ -1,6 +1,7 @@
 // The live server, spoken to over real WebSockets. With REDIS_URL set, the players
 // are also spread over two servers that only share a database.
 import assert from "node:assert/strict";
+import { connect as dial } from "node:net";
 import { after, describe, test } from "node:test";
 import WebSocket from "ws";
 import { startServer } from "../server/index.js";
@@ -66,8 +67,14 @@ async function connect(url, { token, game, headers } = {}) {
   await new Promise((done, failed) => socket.once("open", done).once("error", failed));
   say({ t: "hello", token, game });
   const welcome = await until("welcome");
+  // Waits until the server has dealt with everything said so far.
+  const heard = () => {
+    const from = got.length;
+    say({ t: "beat", doing: "play", still: 0 });
+    return until("beat", from);
+  };
   return {
-    socket, say, until, got, welcome,
+    socket, say, until, got, welcome, heard,
     get closed() {
       return closed;
     },
@@ -82,7 +89,9 @@ async function connect(url, { token, game, headers } = {}) {
     // Flies a whole game, and moves the clock on by as long as it took.
     async play(clock, game, { goal = 6, start = -1, upTo = Infinity } = {}) {
       const { run, news, steps } = fly({ seed: game.seed, goal, start });
+      if (start > 0) clock.skip((start / 120) * 1000);
       say({ t: "start", game: game.id, wide: run.wide, start });
+      await heard(); // the time a trip may take is counted from here
       clock.skip((steps / 120) * 1000);
       let from = 0;
       for (const { releases, step } of news.slice(0, upTo)) {
@@ -125,14 +134,14 @@ test("everybody sees who joins, who plays and what they score, as it happens", a
 
   const flight = await a.play(clock, a.welcome.game, { goal: 7, upTo: 6 });
   const { score } = flight.news[5];
-  const during = await watcher.sees((m) => m.top[0].name === "Asha" && m.top[0].score === score);
+  const during = await watcher.sees((m) => m.top[0]?.name === "Asha" && m.top[0]?.score === score);
   assert.deepEqual([during.top[0].state, during.top[0].run, during.playing], ["playing", score, 1]);
 
   const other = await b.play(clock, b.welcome.game, { goal: 12 });
   const { me, score: final } = await b.until("over");
   assert.equal(final, other.score);
   assert.deepEqual([me.best, me.today, me.rankToday, me.rank, me.trips], [final, final, 1, 1, 1]);
-  const end = await watcher.sees((m) => m.top[0].name === "Ravi" && m.top[0].state === "finished");
+  const end = await watcher.sees((m) => m.top[0]?.name === "Ravi" && m.top[0]?.state === "finished");
   assert.deepEqual(rows(end), [["Ravi", final], ["Asha", score]]);
   assert.deepEqual((await watcher.until((m) => m.t === "board" && m.players.length)).players.map((p) => [p.name, p.score]), [["Ravi", final]]);
 });
@@ -153,7 +162,7 @@ test("only the best five are shown, and the others are told where they stand", a
     await p.play(clock, p.welcome.game, { goal: 3 + i * 3 });
     await p.until("over");
   }
-  const last = await all[0].sees((m) => m.players === 8 && m.top.length === 5 && m.top[0].name === "Player 7" && m.top[0].score >= 24);
+  const last = await all[0].sees((m) => m.players === 8 && m.top.length === 5 && m.top[0]?.name === "Player 7" && m.top[0]?.score >= 24);
   assert.deepEqual(rows(last).map(([name]) => name), ["Player 7", "Player 6", "Player 5", "Player 4", "Player 3"]);
   assert.equal((await all[0].until((m) => m.t === "rank" && m.rank === 8)).rank, 8);
 });
@@ -224,7 +233,7 @@ test("a trip goes on after the connection drops", async () => {
   const { token } = await a.join("Asha");
   const { id } = a.welcome.game;
   const { run, news, steps, score } = await a.play(clock, a.welcome.game, { goal: 9, upTo: 7 });
-  await a.sees((m) => m.top[0].run === news[6].score);
+  await a.sees((m) => m.top[0]?.run === news[6].score);
   a.socket.terminate();
 
   const b = await connect(url, { token, game: id });
@@ -246,11 +255,12 @@ test("a trip that wasn't flown is turned away", async () => {
     const { id, seed } = a.welcome.game;
     const { run, steps } = fly({ seed, goal: 6 });
     a.say({ t: "start", game: id, wide: true, start: -1 });
+    await a.heard();
     tell({ ...a, id, run, steps, fly: (more) => a.say({ t: "fly", game: id, from: 0, releases: run.releases, step: steps, ...more }) });
     return a;
   };
   const reasons = {
-    "all at once": ({ fly }) => fly(),
+    "longer than an hour": ({ fly }) => fly({ step: 60 * 60 * 120 + 1 }),
     "a release in mid-flight": ({ fly, run, steps }) => (clock.skip(1e5), fly({ releases: [...run.releases, run.releases.at(-1) + 1].slice(0, 99), step: steps })),
     "out of order": ({ fly, run }) => (clock.skip(1e5), fly({ releases: run.releases.toReversed() })),
     "after the step it has got to": ({ fly, run }) => (clock.skip(1e5), fly({ releases: run.releases, step: run.releases[0] })),
@@ -273,6 +283,12 @@ test("a trip that wasn't flown is turned away", async () => {
   const seen = liar.got.findLast((m) => m.t === "live");
   assert.ok(seen.top.every((p) => p.score < 10), JSON.stringify(seen.top));
 
+  // A trip begun from further on than the demo can have got.
+  const ahead = await connect(url);
+  await ahead.join(newName("Cheat"));
+  ahead.say({ t: "start", game: ahead.welcome.game.id, wide: true, start: 90_000 });
+  await ahead.until("void");
+
   // Somebody else's game can't be used.
   const [mine, theirs] = await Promise.all([connect(url), connect(url)]);
   await mine.join(newName());
@@ -281,6 +297,89 @@ test("a trip that wasn't flown is turned away", async () => {
   await pause(80);
   assert.equal(theirs.got.some((m) => m.t === "over"), false);
   assert.ok(live.size > 0);
+});
+
+test("a trip is checked no faster than it can have been flown", async () => {
+  const { url, clock } = await serve();
+  const a = await connect(url);
+  await a.join("Asha");
+  const { id, seed } = a.welcome.game;
+  const { run, steps, news } = fly({ seed, goal: 6 });
+  clock.skip(1e6); // waiting before the start is no help
+  a.say({ t: "start", game: id, wide: true, start: -1 });
+  const all = { t: "fly", game: id, from: 0, releases: run.releases, step: steps };
+  a.say(all);
+  const { ms } = await a.until("wait");
+  await a.heard();
+  assert.equal(a.got.some((m) => m.t === "over" || m.top?.some((p) => p.score)), false);
+  // Somebody whose connection was lost as they began only has to wait.
+  clock.skip(ms);
+  a.say(all);
+  assert.equal((await a.until("over")).score, news.at(-1).score);
+});
+
+test("a new connection can't change what was already flown", async () => {
+  const { url, clock } = await serve();
+  const a = await connect(url);
+  const { token } = await a.join("Asha");
+  const { id } = a.welcome.game;
+  const { run, news, steps } = await a.play(clock, a.welcome.game, { goal: 9, upTo: 7 });
+  await a.heard();
+  const known = news[6].releases;
+  assert.ok(known > 1);
+
+  // With the first connection still open, and then with it gone.
+  for (const leave of [() => {}, () => a.socket.terminate()]) {
+    leave();
+    await pause(60);
+    const b = await connect(url, { token, game: id });
+    assert.equal(b.welcome.game.id, id);
+    b.say({ t: "start", game: id, wide: true, start: -1 });
+    b.say({ t: "fly", game: id, from: 0, releases: run.releases.slice(0, known), step: news[6].step }); // the truth is fine
+    await b.heard();
+    assert.equal(b.got.some((m) => m.t === "void"), false);
+    b.socket.terminate();
+  }
+  await pause(60);
+  const cheat = await connect(url, { token, game: id });
+  cheat.say({ t: "start", game: id, wide: true, start: -1 });
+  cheat.say({ t: "fly", game: id, from: 0, releases: [run.releases[0], run.releases[1] - 1, ...run.releases.slice(2)], step: steps });
+  await cheat.until("void");
+  assert.equal(cheat.got.some((m) => m.t === "over"), false);
+});
+
+test("a trip that ended as the line dropped is still said to count", async () => {
+  const { url, clock } = await serve();
+  const a = await connect(url);
+  const { token } = await a.join("Asha");
+  const { id } = a.welcome.game;
+  const { score } = await a.play(clock, a.welcome.game);
+  await a.until("over");
+  a.socket.terminate();
+  const { welcome } = await connect(url, { token, game: id });
+  assert.deepEqual(welcome.over, { game: id, score });
+  assert.notEqual(welcome.game.id, id);
+  assert.equal((await connect(url, { game: id })).welcome.over, undefined); // nobody else is told
+});
+
+test("a long trip doesn't keep the others waiting", async () => {
+  const { url, clock } = await serve();
+  const [a, b] = await Promise.all([connect(url), connect(url)]);
+  await a.join("Asha");
+  a.say({ t: "start", game: a.welcome.game.id, wide: true, start: -1 });
+  await a.heard();
+  clock.skip(3.6e6);
+  a.say({ t: "fly", game: a.welcome.game.id, from: 0, releases: [], step: 430_000 }); // round the first planet for an hour
+  let flown = false;
+  const done = a.heard().then(() => (flown = true));
+  let turns = 0;
+  while (!flown) {
+    await b.heard();
+    turns++;
+    await pause(10);
+  }
+  await done;
+  assert.ok(turns > 3, `the others had ${turns} turns`);
 });
 
 test("nonsense and floods are cut off, and the server carries on", async () => {
@@ -302,6 +401,28 @@ test("nonsense and floods are cut off, and the server carries on", async () => {
   assert.equal((await (await connect(url)).join("Asha")).t, "joined");
 });
 
+test("an address that makes no sense doesn't stop the server", async () => {
+  const { url, port } = await serve();
+  for (const upgrade of ["", "connection: upgrade\r\nupgrade: websocket\r\n"]) {
+    for (const path of ["//", "//[", "http://[", "/%"]) {
+      const socket = dial(port, "127.0.0.1");
+      socket.on("error", () => {});
+      socket.write(`GET ${path} HTTP/1.1\r\nhost: x\r\n${upgrade}\r\n`);
+      socket[upgrade ? "destroySoon" : "end"]();
+      await new Promise((done) => socket.once("close", done).resume());
+    }
+  }
+  assert.equal((await (await connect(url)).join("Asha")).t, "joined");
+});
+
+test("behind a proxy, only the address the proxy saw is counted", async () => {
+  const { url } = await serve({ trustProxy: true, limits: { visits: 1000, joins: 1 } });
+  const from = (made, real) => connect(url, { headers: { "x-forwarded-for": `${made}, ${real}` } });
+  assert.equal((await (await from("1.1.1.1", "9.9.9.9")).join("Asha")).t, "joined");
+  assert.equal((await (await from("2.2.2.2", "9.9.9.9")).join("Ravi")).t, "refused");
+  assert.equal((await (await from("1.1.1.1", "8.8.8.8")).join("Ravi")).t, "joined");
+});
+
 test("other sites can't connect, and too many visits have to wait", async () => {
   const { url } = await serve({ limits: { visits: 3, joins: 1 } });
   await assert.rejects(connect(url, { headers: { origin: "https://elsewhere.example" } }), /403/);
@@ -312,6 +433,20 @@ test("other sites can't connect, and too many visits have to wait", async () => 
   await connect(url);
   const last = new WebSocket(url);
   assert.equal(await new Promise((done) => last.once("close", done)), 1013);
+});
+
+test("a trip that was open for hours isn't said to count", async () => {
+  const { url, clock } = await serve();
+  const a = await connect(url);
+  await a.join("Asha");
+  const { run, steps } = fly({ seed: a.welcome.game.seed, goal: 6 });
+  a.say({ t: "start", game: a.welcome.game.id, wide: true, start: -1 });
+  await a.heard();
+  clock.skip(3 * 60 * 60 * 1000);
+  await a.until("live");
+  await pause(150); // the store clears away what is too old
+  a.say({ t: "fly", game: a.welcome.game.id, from: 0, releases: run.releases, step: steps });
+  assert.match((await a.until("void")).reason, /open for too long/);
 });
 
 test("a player can be forgotten", async () => {
@@ -342,6 +477,42 @@ test("yesterday's scores don't count today", async () => {
   assert.deepEqual(rows(next), [["Asha", 0]]);
 });
 
+test("a score from just before midnight isn't counted the next day", async () => {
+  const { url, clock } = await serve({ times: { ...quick, flush: 200, refresh: 1e6 } });
+  const day = 24 * 60 * 60 * 1000;
+  const left = () => day - (clock.now() % day);
+  clock.skip((left() + day - 90_000) % day);
+  const a = await connect(url);
+  await a.join("Asha");
+  const { run, news } = fly({ seed: a.welcome.game.seed, goal: 6 });
+  a.say({ t: "start", game: a.welcome.game.id, wide: true, start: -1 });
+  await a.heard();
+  await pause(250);
+  clock.skip(left() - 100); // a tenth of a second to go
+  const { releases, step, score } = news.find((n) => n.score === news.at(-1).score);
+  assert.ok(score > 0);
+  const from = a.got.length;
+  a.say({ t: "fly", game: a.welcome.game.id, from: 0, releases: run.releases.slice(0, releases), step });
+  const { top } = await a.until((m) => m.t === "live" && m.top[0]?.run === score, from);
+  assert.deepEqual(top.map((p) => p.score), [0]);
+});
+
+test("a player below the best five hears when somebody passes them", async () => {
+  const { url, clock, store } = await serve();
+  const fill = (id, score) => store.update([{ id, conn: id, state: "finished", run: 0, score, lease: 1e9, fresh: true }]);
+  for (let i = 0; i < 7; i++) {
+    await store.register({ id: `f${i}`, token: `f${i}`, name: `Filler ${i}`, nameId: `filler ${i}` });
+    await fill(`f${i}`, i < 5 ? 100 + i : 0);
+  }
+  const a = await connect(url);
+  await a.join("Asha");
+  const { score } = await a.play(clock, a.welcome.game);
+  await a.until("over");
+  await a.until((m) => m.t === "rank" && m.rank === 6);
+  await fill("f5", score + 1); // nothing that everybody sees has changed
+  assert.equal((await a.until((m) => m.t === "rank" && m.rank === 7)).score, score);
+});
+
 test("the demo says that it is one", async () => {
   const { url } = await serve({ demo: true });
   const a = await connect(url);
@@ -358,8 +529,12 @@ test("when the store can't be reached, nobody is told that things are live", asy
     throw new Error("no database");
   };
   assert.equal((await a.until("stale")).stale, true);
+  const from = a.got.length;
   server.store.update = update;
-  assert.equal((await a.until((m) => m.t === "stale" && !m.stale)).stale, false);
+  assert.equal((await a.until((m) => m.t === "stale" && !m.stale, from)).stale, false);
+  // They may have cleared it all meanwhile, so they are told again.
+  assert.deepEqual(rows(await a.until("live", from)), [["Asha", 0]]);
+  await a.until("board", from);
 });
 
 describe("two servers and one database", { skip: !REDIS_URL && "needs REDIS_URL" }, () => {
@@ -382,12 +557,13 @@ describe("two servers and one database", { skip: !REDIS_URL && "needs REDIS_URL"
     for (const p of [a, b]) assert.equal((await p.sees((m) => m.here === 2)).top.length, 2);
 
     const { id, seed } = a.welcome.game;
-    one.clock.skip(1e5);
-    two.clock.skip(1e5);
     const { run, news, steps } = fly({ seed, goal: 8 });
     a.say({ t: "start", game: id, wide: true, start: -1 });
+    await a.heard();
+    one.clock.skip(1e5);
+    two.clock.skip(1e5);
     a.say({ t: "fly", game: id, from: 0, releases: run.releases.slice(0, news[4].releases), step: news[4].step });
-    await b.sees((m) => m.top[0].name === "Asha" && m.top[0].run === news[4].score);
+    await b.sees((m) => m.top[0]?.name === "Asha" && m.top[0]?.run === news[4].score);
 
     // The new connection is open before the old one closes.
     const moved = await connect(two.url, { token, game: id });
@@ -396,7 +572,36 @@ describe("two servers and one database", { skip: !REDIS_URL && "needs REDIS_URL"
     a.socket.close();
     const { me, score } = await moved.until("over");
     assert.deepEqual([score, me.trips], [news.at(-1).score, 1]);
-    const end = await b.sees((m) => m.top[0].score === score && m.top[0].state === "finished");
+    const end = await b.sees((m) => m.top[0]?.score === score && m.top[0]?.state === "finished");
     assert.deepEqual([end.here, end.players], [2, 2]);
+  });
+
+  test("what was flown on one can't be changed on the other", async () => {
+    const [one, two] = await pair();
+    const a = await connect(one.url);
+    const { token } = await a.join("Asha");
+    const { id } = a.welcome.game;
+    const { run, steps } = await a.play(one.clock, a.welcome.game, { goal: 9, upTo: 7 });
+    two.clock.skip(1e5);
+    await a.heard();
+    a.socket.close();
+    await pause(100);
+    const b = await connect(two.url, { token, game: id });
+    b.say({ t: "start", game: id, wide: true, start: -1 });
+    b.say({ t: "fly", game: id, from: 0, releases: [run.releases[0], run.releases[1] - 1, ...run.releases.slice(2)], step: steps });
+    await b.until("void");
+  });
+
+  test("a player who is forgotten on one is signed out on the other", async () => {
+    const [one, two] = await pair();
+    const a = await connect(one.url);
+    const { token } = await a.join("Asha");
+    const b = await connect(two.url, { token });
+    assert.equal(b.welcome.me.name, "Asha");
+    a.say({ t: "forget" });
+    await a.until("forgotten");
+    await pause(100);
+    assert.equal(b.closed, 4001);
+    assert.equal(a.closed, null);
   });
 });

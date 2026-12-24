@@ -100,16 +100,19 @@ export function createMemoryStore({ now = Date.now } = {}) {
       return about(id);
     },
 
+    // Whoever is listening is told, so that nobody stays signed in as them.
     async forget(id) {
       forget(id);
+      await store.publish({ gone: id });
     },
 
     // Takes a name away for good.
     async remove(nameId) {
       const id = names.get(nameId);
-      if (id) forget(id);
+      const had = players.has(id);
+      if (had) await store.forget(id);
       names.set(nameId, "removed");
-      return Boolean(id && id !== "removed");
+      return had;
     },
 
     async taken(list) {
@@ -117,20 +120,26 @@ export function createMemoryStore({ now = Date.now } = {}) {
     },
 
     async openTrip({ id, seed, at }) {
-      trips.set(id, { id, seed, at, player: null, until: now() + TRIP_LIFE });
+      trips.set(id, { id, seed, at, player: null, releases: [], step: 0, done: false, score: null, until: now() + TRIP_LIFE });
     },
 
     async trip(id) {
       const trip = trips.get(id);
-      return trip && !trip.done ? { ...trip } : null;
+      return trip ? { ...trip } : null;
     },
 
     // Ties a trip to a player and to how it began. Only the first start counts.
     async begin(id, player, { wide, start }) {
       const trip = trips.get(id);
       if (!trip || trip.done || (trip.player && trip.player !== player)) return null;
-      if (!trip.player) Object.assign(trip, { player, wide, start });
-      return { ...trip };
+      if (!trip.player) Object.assign(trip, { player, wide, start, begun: now() });
+      return { ...trip, releases: [...trip.releases] };
+    },
+
+    // How far a trip had got when its connection ended.
+    async hold(id, releases, step) {
+      const trip = trips.get(id);
+      if (trip && step > trip.step) Object.assign(trip, { releases: [...releases], step });
     },
 
     // Writes down how a trip went, once. Returns null if it was already over.
@@ -138,7 +147,7 @@ export function createMemoryStore({ now = Date.now } = {}) {
       const trip = trips.get(id);
       const player = players.get(playerId);
       if (!trip || trip.done || trip.player !== playerId || !player) return null;
-      trip.done = true;
+      Object.assign(trip, { done: true, score });
       player.trips += 1;
       player.catches += catches;
       player.grazes += grazes;
@@ -162,7 +171,7 @@ export function createMemoryStore({ now = Date.now } = {}) {
         const sat = take(seat);
         const had = scores().get(seat.id);
         const better = seat.score > Math.floor(had ?? 0) || (had === undefined && sat && seat.state !== "disconnected");
-        if (better && players.has(seat.id)) scores().set(seat.id, rankToday(seat.score, now()));
+        if (better && players.has(seat.id)) scores().set(seat.id, rankToday(seat.score, seat.at ?? now()));
       }
       sweep();
       const here = [...seats.values()].filter((s) => s.state !== "disconnected");
@@ -171,7 +180,8 @@ export function createMemoryStore({ now = Date.now } = {}) {
         return { id, name: players.get(id).name, score: Math.floor(value), state: seat?.state ?? "gone", run: seat?.run ?? 0 };
       });
       const playing = here.filter((s) => s.state === "playing").length;
-      return { ...NOBODY, v: ++v, day: today.day, players: scores().size, here: here.length, playing, top, news: heard, boards };
+      v = Math.max(v + 1, now()); // like the other store, where the count could be lost
+      return { ...NOBODY, v, day: today.day, players: scores().size, here: here.length, playing, top, news: heard, boards };
     },
 
     // Where each of these players stands today.
@@ -199,8 +209,9 @@ export function createMemoryStore({ now = Date.now } = {}) {
       return ++count.n > most;
     },
 
-    publish(snapshot) {
-      for (const hear of hearers) hear(snapshot);
+    // What everybody should see, or { gone } when a player was forgotten.
+    async publish(message) {
+      for (const hear of hearers) hear(message);
     },
 
     async subscribe(hear) {

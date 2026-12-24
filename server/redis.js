@@ -5,8 +5,10 @@
 //   player:<id>     hash    name, best score and totals. Forgotten after a year away
 //   token:<hash>    string  the player a secret belongs to. The secret isn't kept
 //   name:<name>     string  the player who has a name, or "removed"
-//   trip:<id>       hash    the seed a game was given, when, and to whom. Two hours
+//   trip:<id>       hash    the seed a game was given, when, and to whom, and how far
+//                           the trip had got when its connection ended. Two hours
 //   ever            zset    each player's best score
+//   seen            zset    when each player was last here, to know who to forget
 //   day:<date>      zset    each player's best score that day. Two days
 //   here            zset    who is here, by when they will be taken to have left
 //   seats           hash    what each of them is doing, and on which connection
@@ -41,6 +43,7 @@ local function forget(id)
   redis.call('SREM', K .. 'away', id)
   redis.call('ZREM', day, id)
   redis.call('ZREM', K .. 'ever', id)
+  redis.call('ZREM', K .. 'seen', id)
   redis.call('INCR', K .. 'boards')
 end`;
 
@@ -54,7 +57,7 @@ ${ABOUT}
 ${body}`;
 
 const SCRIPTS = {
-  // token, keep
+  // token, keep, now
   Find: `
 local id = redis.call('GET', K .. 'token:' .. A[1])
 if not id then return nil end
@@ -62,16 +65,18 @@ local nameId = redis.call('HGET', K .. 'player:' .. id, 'nameId')
 if not nameId then return nil end
 redis.call('PEXPIRE', K .. 'player:' .. id, A[2])
 redis.call('PEXPIRE', K .. 'token:' .. A[1], A[2])
+redis.call('ZADD', K .. 'seen', A[3], id)
 if redis.call('GET', K .. 'name:' .. nameId) == id then redis.call('PEXPIRE', K .. 'name:' .. nameId, A[2]) end
 return about(id)`,
 
-  // id, token, name, nameId, keep
+  // id, token, name, nameId, keep, now
   Register: `
 if not redis.call('SET', K .. 'name:' .. A[4], A[1], 'NX', 'PX', A[5]) then return nil end
 redis.call('SET', K .. 'token:' .. A[2], A[1], 'PX', A[5])
 redis.call('HSET', K .. 'player:' .. A[1], 'name', A[3], 'nameId', A[4], 'token', A[2],
   'best', 0, 'planets', 0, 'trips', 0, 'catches', 0, 'grazes', 0, 'leaps', 0)
 redis.call('PEXPIRE', K .. 'player:' .. A[1], A[5])
+redis.call('ZADD', K .. 'seen', A[6], A[1])
 return about(A[1])`,
 
   // id, name, nameId, keep
@@ -94,21 +99,30 @@ return about(A[1])`,
 local id = redis.call('GET', K .. 'name:' .. A[1])
 if id and id ~= 'removed' then forget(id) end
 redis.call('SET', K .. 'name:' .. A[1], 'removed')
-return (id and id ~= 'removed') and 1 or 0`,
+return id ~= 'removed' and id or nil`,
 
-  // trip, player, wide, start
+  // trip, player, wide, start, now
   Begin: `
 local key = K .. 'trip:' .. A[1]
 local t = redis.call('HMGET', key, 'seed', 'at', 'player', 'done')
 if not t[1] or t[4] or (t[3] and t[3] ~= A[2]) then return nil end
-if not t[3] then redis.call('HSET', key, 'player', A[2], 'wide', A[3], 'start', A[4]) end
+if not t[3] then redis.call('HSET', key, 'player', A[2], 'wide', A[3], 'start', A[4], 'begun', A[5]) end
 return redis.call('HGETALL', key)`,
+
+  // trip, releases, step
+  Hold: `
+local key = K .. 'trip:' .. A[1]
+if redis.call('EXISTS', key) == 1 and tonumber(A[3]) > tonumber(redis.call('HGET', key, 'step') or -1) then
+  redis.call('HSET', key, 'releases', A[2], 'step', A[3])
+end`,
 
   // trip, player, score, planets, catches, grazes, leaps, value, shown
   Finish: `
 local key, player = K .. 'trip:' .. A[1], K .. 'player:' .. A[2]
 if redis.call('HGET', key, 'player') ~= A[2] or redis.call('EXISTS', player) == 0 then return nil end
 if redis.call('HSETNX', key, 'done', 1) == 0 then return nil end
+redis.call('HSET', key, 'score', A[3])
+redis.call('HDEL', key, 'releases')
 redis.call('HINCRBY', player, 'trips', 1)
 redis.call('HINCRBY', player, 'catches', A[5])
 redis.call('HINCRBY', player, 'grazes', A[6])
@@ -167,14 +181,18 @@ for _, id in ipairs(redis.call('ZREVRANGE', day, 0, A[4] * 2)) do
     top[#top + 1] = { id = id, name = name, score = math.floor(tonumber(redis.call('ZSCORE', day, id))), state = state, run = tonumber(run) }
   end
 end
+-- Later is always larger, even if the database has lost what it knew.
+local v = math.max(tonumber(redis.call('GET', K .. 'v') or 0) + 1, now)
+redis.call('SET', K .. 'v', string.format('%d', v))
 return cjson.encode({
-  v = redis.call('INCR', K .. 'v'), day = ARGV[1], players = redis.call('ZCARD', day),
+  v = v, day = ARGV[1], players = redis.call('ZCARD', day),
   here = redis.call('ZCARD', here) - redis.call('SCARD', away), playing = redis.call('SCARD', playing),
   top = top, news = news, boards = tonumber(redis.call('GET', K .. 'boards') or 0),
 })`,
 
-  // shown
+  // shown, when a player who is still remembered was last here
   Board: `
+for _, id in ipairs(redis.call('ZRANGEBYSCORE', K .. 'seen', '-inf', '(' .. A[2])) do forget(id) end
 local rows = {}
 for _, id in ipairs(redis.call('ZREVRANGE', K .. 'ever', 0, A[1] * 2)) do
   local p = redis.call('HMGET', K .. 'player:' .. id, 'name', 'best', 'planets')
@@ -203,8 +221,19 @@ const list = (value) => (Array.isArray(value) ? value : []); // Lua writes an em
 const parsed = (text) => (text ? JSON.parse(text) : null);
 
 function readTrip(fields) {
-  const { seed, at, player, wide, start } = fields;
-  return { seed: Number(seed), at: Number(at), player: player ?? null, wide: wide === "true", start: Number(start) };
+  const { seed, at, player, wide, start, begun, releases = "[]", step = 0, done, score } = fields;
+  return {
+    seed: Number(seed),
+    at: Number(at),
+    player: player ?? null,
+    wide: wide === "true",
+    start: Number(start),
+    begun: Number(begun),
+    releases: JSON.parse(releases),
+    step: Number(step),
+    done: Boolean(done),
+    score: score === undefined ? null : Number(score),
+  };
 }
 
 const pairs = (flat) => Object.fromEntries(flat.flatMap((key, i) => (i % 2 ? [] : [[key, flat[i + 1]]])));
@@ -218,11 +247,19 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
   const call = (name, ...args) => redis[`orrery${name}`](K, dayOf(now()), ...args);
 
   return {
-    find: async (token) => parsed(await call("Find", token, KEEP)),
-    register: async ({ id, token, name, nameId }) => parsed(await call("Register", id, token, name, nameId, KEEP)),
+    find: async (token) => parsed(await call("Find", token, KEEP, now())),
+    register: async ({ id, token, name, nameId }) => parsed(await call("Register", id, token, name, nameId, KEEP, now())),
     rename: async (id, name, nameId) => parsed(await call("Rename", id, name, nameId, KEEP)),
-    forget: async (id) => void (await call("Forget", id)),
-    remove: async (nameId) => Boolean(await call("Remove", nameId)),
+    // Every server is told, so that nobody stays signed in as a player who is gone.
+    async forget(id) {
+      await call("Forget", id);
+      await this.publish({ gone: id });
+    },
+    async remove(nameId) {
+      const id = await call("Remove", nameId);
+      if (id) await this.publish({ gone: id });
+      return Boolean(id);
+    },
     taken: async (names) => (await redis.mget(names.map((n) => `${K}name:${n}`))).map(Boolean),
 
     async openTrip({ id, seed, at }) {
@@ -230,12 +267,13 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
     },
     async trip(id) {
       const fields = await redis.hgetall(`${K}trip:${id}`);
-      return fields.seed && !fields.done ? { id, ...readTrip(fields) } : null;
+      return fields.seed ? { id, ...readTrip(fields) } : null;
     },
     async begin(id, player, { wide, start }) {
-      const flat = await call("Begin", id, player, String(wide), start);
+      const flat = await call("Begin", id, player, String(wide), start, now());
       return flat ? { id, ...readTrip(pairs(flat)) } : null;
     },
+    hold: async (id, releases, step) => void (await call("Hold", id, JSON.stringify(releases), step)),
     async finish(id, player, { score, planets, catches, grazes, leaps }) {
       return parsed(await call("Finish", id, player, score, planets, catches, grazes, leaps, String(rankEver(score, now())), SHOWN));
     },
@@ -245,12 +283,12 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
 
     async update(changes = [], news = []) {
       const time = now();
-      const seats = changes.map((s) => ({ ...s, value: String(rankToday(s.score, time)) }));
+      const seats = changes.map((s) => ({ ...s, value: String(rankToday(s.score, s.at ?? time)) }));
       const seen = JSON.parse(await call("Update", time, JSON.stringify(seats), JSON.stringify(news), TOP, 2 * DAY));
       return { ...NOBODY, ...seen, top: list(seen.top), news: list(seen.news) };
     },
     ranks: async (ids) => list(JSON.parse(await call("Ranks", JSON.stringify(ids)))),
-    board: async () => list(JSON.parse(await call("Board", SHOWN))),
+    board: async () => list(JSON.parse(await call("Board", SHOWN, now() - KEEP))),
     // A new one every day, the same for every server.
     async salt() {
       const day = dayOf(now());
@@ -262,8 +300,9 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
     },
     tooMany: async (what, who, most, seconds) => (await call("Count", `limit:${what}:${who}`, seconds)) > most,
 
-    publish(snapshot) {
-      return redis.publish(`${K}live`, JSON.stringify(snapshot));
+    // What everybody should see, or { gone } when a player was forgotten.
+    publish(message) {
+      return redis.publish(`${K}live`, JSON.stringify(message));
     },
 
     // Listening needs a connection of its own. Returns what to call to stop.
