@@ -620,8 +620,8 @@ footer a {
     grid-area: 1 / 2;
     align-self: center;
   }
-  .words #fact {
-    display: none;
+  .over:has(#join:not([hidden])) #fact {
+    display: none; /* the name form needs the room */
   }
 }
 
