@@ -12,6 +12,7 @@ test("the demo keeps flying behind the title", async ({ page }) => {
 test("the planets stay clear of the title on a short phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 640 });
   await page.goto("/");
+  await page.waitForFunction(() => globalThis.orrery?.view.s); // drawn once
   await page.waitForTimeout(800);
   const [label, words] = await page.evaluate(() => {
     const { game, view } = globalThis.orrery;
@@ -158,6 +159,8 @@ const clashes = (page, ids) =>
     );
     return [...outside, ...over];
   }, ids);
+// A page follows a new size with its next frame, which can take a slow machine a while.
+const settled = (page, ids, where) => expect.soft.poll(() => clashes(page, ids), { message: where }).toEqual([]);
 const SIZES = [[760, 292], [667, 375], [932, 430], [1100, 560], [1024, 600], [1280, 600], [1280, 720], [1440, 900], [390, 660], [320, 568], [768, 1024]];
 const LONG = "Maximilian Longs";
 
@@ -182,8 +185,7 @@ test("nothing covers the score, the sound or the end of a trip", async ({ page, 
   await page.evaluate(() => (document.getElementById("score").textContent = "118"));
   for (const [width, height] of SIZES) {
     await page.setViewportSize({ width, height });
-    await page.waitForTimeout(60);
-    expect.soft(await clashes(page, ["#live", "#score", "#sound"]), `playing at ${width}x${height}`).toEqual([]);
+    await settled(page, ["#live", "#score", "#sound"], `playing at ${width}x${height}`);
   }
   await loseComet(page);
   await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();
@@ -192,9 +194,7 @@ test("nothing covers the score, the sound or the end of a trip", async ({ page, 
   await page.evaluate(() => (document.getElementById("reading").textContent = "You move while others are still looking."));
   for (const [width, height] of SIZES) {
     await page.setViewportSize({ width, height });
-    await page.waitForTimeout(60);
-    const ids = ["#live", "#sound", "#final", "#reading", "#fact", "#place", "#again", "#home"];
-    expect.soft(await clashes(page, ids), `over at ${width}x${height}`).toEqual([]);
+    await settled(page, ["#live", "#sound", "#final", "#reading", "#fact", "#place", "#again", "#home"], `over at ${width}x${height}`);
   }
 });
 

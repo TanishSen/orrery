@@ -29,15 +29,18 @@ jobs:
       - run: npm run crowd -- 50 20
 
   browser:
-    name: ${{ matrix.project }}
+    name: ${{ matrix.project }} ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { project: desktop, engine: chromium }
-          - { project: iphone, engine: webkit }
+          - { project: desktop, engine: chromium, part: 1/1 }
+          # Safari's engine is slow without a graphics card.
+          - { project: iphone, engine: webkit, part: 1/3 }
+          - { project: iphone, engine: webkit, part: 2/3 }
+          - { project: iphone, engine: webkit, part: 3/3 }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -46,4 +49,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps ${{ matrix.engine }}
-      - run: npx playwright test --project ${{ matrix.project }}
+      - run: npx playwright test --project ${{ matrix.project }} --shard ${{ matrix.part }}
