@@ -310,11 +310,43 @@ test("all ten players can be seen, whatever the size of the window", async ({ pa
   }
 });
 
+test("the sky is never stretched, even when the window gives the wrong height", async ({ page }) => {
+  // As Safari does on a phone, when its toolbar changes after the page has loaded.
+  await page.addInitScript(() => Object.defineProperty(window, "innerHeight", { get: () => 900 }));
+  await page.goto("/");
+  const stretch = () => page.locator("#sky").evaluate((c) => Math.abs(c.width / c.clientWidth - c.height / c.clientHeight));
+  for (const [width, height] of [[760, 292], [390, 660]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(stretch).toBeLessThan(0.01);
+    await expect.poll(() => page.evaluate(() => globalThis.orrery.view.height)).toBe(height);
+  }
+});
+
+test("nothing on the home screen covers anything else", async ({ page }) => {
+  await shareBoard(page, (route) => route.fulfill({ json: { players: [{ name: "Maximilian Longs", score: 118, planets: 25 }] } }));
+  for (const [width, height] of [[760, 292], [667, 375], [932, 430], [1100, 560], [1024, 600], [1280, 600], [1440, 900], [390, 660], [320, 568], [768, 1024]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await expect(page.locator("#leader")).toHaveText("Maximilian Longs 118");
+    await page.evaluate(() => document.fonts.ready);
+    const clashes = await page.evaluate(() => {
+      const ids = ["#top", "#sound", "#board", "footer a:first-child", "footer a:last-child", "h1", ".title > p:not(.small)", ".title > .small", "#entry"];
+      const boxes = ids.map((id) => [id, document.querySelector(id).getBoundingClientRect()]).filter(([, box]) => box.width);
+      const outside = boxes.filter(([, b]) => b.top < 0 || b.left < 0 || b.bottom > innerHeight || b.right > innerWidth).map(([id]) => `${id} is cut off`);
+      const over = boxes.flatMap(([a, p], i) =>
+        boxes.slice(i + 1).filter(([, q]) => p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1).map(([b]) => `${a} covers ${b}`),
+      );
+      return [...outside, ...over];
+    });
+    expect.soft(clashes, `${width}x${height}`).toEqual([]);
+  }
+});
+
 test("the end screen fits a phone on its side, even with a name to change", async ({ page }) => {
   await shareBoard(page, (route, body) =>
     body ? route.fulfill({ status: 409, json: { error: "Somebody else has that name. Pick another." } }) : route.fulfill({ json: { players: others } }),
   );
-  await page.setViewportSize({ width: 667, height: 343 });
+  await page.setViewportSize({ width: 667, height: 331 });
   await page.goto("/");
   await nameField(page).fill("Ravi");
   await nameField(page).press("Enter");

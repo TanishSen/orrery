@@ -229,6 +229,7 @@ let landed = 0; // planets heard reaching the figure
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000 || 0);
   last = now;
+  if (resized) fit(); // just before drawing, so the sky never blinks
   if (!paused) {
     // Behind the title, hold still for people who ask for less motion.
     if (mode !== "title" || !quiet.matches) {
@@ -288,17 +289,21 @@ $("sound").addEventListener("click", (event) => {
 
 document.addEventListener("visibilitychange", () => document.hidden && pause(true));
 window.addEventListener("blur", () => pause(true));
-window.addEventListener("resize", () => {
+let resized = false;
+new ResizeObserver(() => (resized = true)).observe($("sky"));
+function fit() {
   const was = view.wide;
+  resized = false;
   view.resize();
   measure();
   if (mode === "title" && was !== view.wide) demo();
-});
+  if (paused) view.draw(game, mode, 0);
+}
 // Tells the view how much room the words and the board take.
 function measure() {
   const words = document.querySelector(mode === "over" ? ".over" : ".title");
   view.wordsTop = view.wide ? 0 : words.offsetTop;
-  view.boardWidth = $("board").offsetWidth ? window.innerWidth - $("board").offsetLeft : 0;
+  view.boardWidth = $("board").offsetWidth ? view.width - $("board").offsetLeft : 0;
 }
 const calm = () => (view.still = quiet.matches);
 quiet.addEventListener("change", calm);

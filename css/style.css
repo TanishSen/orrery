@@ -564,8 +564,17 @@ footer a {
   }
 }
 
-/* A phone on its side, or a very short window: the end screen has to fit too. */
+/* A phone on its side, or a very short window: the words fill the left, so what
+   sat above and below them moves to the right. */
 @media (min-aspect-ratio: 21 / 20) and (max-height: 560px) {
+  #top {
+    left: auto;
+    right: calc(var(--edge) + 88px);
+    max-width: calc(56vw - 88px - var(--edge));
+  }
+  footer {
+    left: auto;
+  }
   .over {
     gap: 8px;
     width: min(46vw, 620px);
@@ -597,10 +606,19 @@ footer a {
 
 @media (min-aspect-ratio: 21 / 20) and (max-height: 400px) {
   .over {
-    gap: 6px;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 14px;
+  }
+  .over > * {
+    grid-column: 1 / -1;
   }
   .over .number {
-    font-size: 44px;
+    grid-area: 1 / 1;
+    font-size: 48px;
+  }
+  .words #reading {
+    grid-area: 1 / 2;
+    align-self: center;
   }
   .words #fact {
     display: none;

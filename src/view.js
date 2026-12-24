@@ -90,8 +90,9 @@ export class View {
 
   resize() {
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
+    // Its own size, not the window's: on a phone the two can differ for a while.
+    this.width = this.canvas.clientWidth;
+    this.height = this.canvas.clientHeight;
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
     this.wide = this.width > this.height * 1.05;
