@@ -13,11 +13,13 @@ const order = (a, b) => b.score - a.score;
 
 export function createBoard(store) {
   let state = { shared: false, players: [], you: null };
+  let kept = null; // this device's scores, if they can't be stored
   let owner = null;
   let asked = 0; // counts requests, so a slow answer can't undo a newer one
   let saving = Promise.resolve();
 
   function local() {
+    if (kept) return kept;
     try {
       const saved = JSON.parse(store.get("board"));
       return Array.isArray(saved) ? saved.filter((p) => p?.name && p.score > 0).slice(0, SHOWN) : [];
@@ -62,7 +64,9 @@ export function createBoard(store) {
     const before = local().find(same);
     const mine = before && before.score >= score ? { ...before, name } : { name, score, planets };
     const players = [...local().filter((p) => !same(p)), mine].sort(order).slice(0, SHOWN);
-    store.set("board", JSON.stringify(players));
+    const text = JSON.stringify(players);
+    store.set("board", text);
+    kept = store.get("board") === text ? null : players;
   }
 
   async function send(name, run, flight) {

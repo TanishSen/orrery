@@ -123,3 +123,12 @@ test("names are tidied, checked and matched whatever their capitals", () => {
   for (const good of ["Asha", "Al", "তনিশ", "José", "O'Neil", "player_1"]) assert.equal(nameProblem(good), "");
   for (const bad of ["", " a ", "x".repeat(17), "<b>hi</b>", "🙂🙂", "..", null]) assert.notEqual(nameProblem(bad), "");
 });
+
+test("a run that never lets go is refused at once", () => {
+  const began = performance.now();
+  for (let seed = 0; seed < 200; seed++) {
+    assert.equal(replay({ seed, wide: true, start: -1, releases: [] }), null);
+    assert.equal(replay({ seed, wide: true, start: 40, releases: [] }), null);
+  }
+  assert.ok(performance.now() - began < 1000);
+});

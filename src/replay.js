@@ -45,6 +45,9 @@ export function replay(run) {
       next++;
     } else if (now < start && shouldRelease(game)) release(game);
 
+    // The first ring lasts for ever, so a player who never lets go never finishes.
+    if (now >= start && next === releases.length && game.phase === "orbit" && game.at <= game.from) return null;
+
     for (const event of step(game, STEP)) {
       if (event.type === "slip") slipped = true;
       if (event.type === "catch" && event.points && event.skipped) leaps++;

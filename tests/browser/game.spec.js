@@ -264,6 +264,17 @@ test("a score that can't be sent is kept on the device", async ({ page }) => {
   await expect(page.locator("#place")).toHaveText("Meera is number 1 on this device.");
 });
 
+test("with storage switched off, scores last for the visit", async ({ page }) => {
+  await page.addInitScript(() => (Storage.prototype.setItem = () => { throw new Error("full"); }));
+  await page.goto("/");
+  await nameField(page).fill("Meera");
+  await nameField(page).press("Enter");
+  await flyOnce(page);
+  await expect(page.locator("#place")).toHaveText("Meera is number 1 on this device.");
+  await page.locator("#home").click();
+  await expect(page.locator("[data-board] li:visible")).toContainText("Meera");
+});
+
 test("a slow answer doesn't undo a newer one, and a trip is only sent once", async ({ page }) => {
   let answerFirst;
   const sent = [];
