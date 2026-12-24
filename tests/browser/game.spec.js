@@ -98,6 +98,7 @@ test("a pause just after losing the comet holds the score back", async ({ page }
 });
 
 test("the demo does not pile up planets it has left behind", async ({ page }) => {
+  test.slow(); // twenty seconds of the game, and Safari's engine takes a minute over it in CI
   await page.goto("/");
   await page.waitForFunction(() => globalThis.orrery.game.at >= 5);
   await page.waitForTimeout(100);
