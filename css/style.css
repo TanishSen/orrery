@@ -504,7 +504,7 @@ footer a {
   }
 }
 
-@media (min-aspect-ratio: 21 / 20) and (min-width: 1240px) and (min-height: 500px) {
+@media (min-aspect-ratio: 21 / 20) and (min-width: 1240px) and (min-height: 600px) {
   #top {
     display: none;
   }
@@ -522,8 +522,8 @@ footer a {
 }
 
 @media (min-aspect-ratio: 21 / 20) and (max-height: 760px) {
-  #board li:nth-child(n + 6) {
-    display: none;
+  #board li {
+    min-height: 36px;
   }
 }
 
@@ -561,6 +561,49 @@ footer a {
   }
   .words {
     gap: 10px;
+  }
+}
+
+/* A phone on its side, or a very short window: the end screen has to fit too. */
+@media (min-aspect-ratio: 21 / 20) and (max-height: 560px) {
+  .over {
+    gap: 8px;
+    width: min(46vw, 620px);
+  }
+  .over .number {
+    font-size: 56px;
+  }
+  #reading {
+    font-size: 26px;
+  }
+  .words #fact {
+    margin-top: -4px;
+  }
+  .over .small {
+    min-height: 0;
+  }
+  .over :is(button, input) {
+    min-height: 44px;
+  }
+  [data-mode="over"] footer {
+    display: none;
+  }
+  /* Out of the figure's way, in the corner beside its name. */
+  [data-mode="over"] #sound {
+    top: auto;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (min-aspect-ratio: 21 / 20) and (max-height: 400px) {
+  .over {
+    gap: 6px;
+  }
+  .over .number {
+    font-size: 44px;
+  }
+  .words #fact {
+    display: none;
   }
 }
 

@@ -41,11 +41,10 @@ const loseComet = (page) =>
   });
 
 test("the demo keeps flying behind the title", async ({ page }) => {
-  test.setTimeout(60000);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Orrery" })).toBeVisible();
   // Counted in the game's own time, since a slow machine draws fewer frames.
-  await page.waitForFunction(() => globalThis.orrery.game.time > 9, null, { timeout: 50000 });
+  await page.waitForFunction(() => globalThis.orrery.game.time > 9);
   expect(await page.evaluate(() => globalThis.orrery.game.at)).toBeGreaterThan(1);
 });
 
@@ -136,9 +135,8 @@ test("a pause just after losing the comet holds the score back", async ({ page }
 });
 
 test("the demo does not pile up planets it has left behind", async ({ page }) => {
-  test.setTimeout(60000);
   await page.goto("/");
-  await page.waitForFunction(() => globalThis.orrery.game.at >= 5, null, { timeout: 50000 });
+  await page.waitForFunction(() => globalThis.orrery.game.at >= 5);
   await page.waitForTimeout(100);
   const kept = await page.evaluate(() => globalThis.orrery.view.dress.filter((d) => d.sphere).length);
   expect(kept).toBeLessThanOrEqual(6);
@@ -158,6 +156,9 @@ test("the planets make a figure at the end, and the comet runs round it", async 
     return { name, there: points.map((_, k) => view.spot(game, first + k).there), planets: game.at - game.from + 1 };
   });
   expect(there).toEqual(Array(planets).fill(1));
+  // Every one of them keeps turning, not only the last few.
+  const turning = () => page.evaluate(() => globalThis.orrery.view.dress.filter((d) => d.small && d.sphere.image).length);
+  await expect.poll(turning).toBe(planets);
   await expect(page.locator("#say")).toContainText(`Your planets made the ${name}.`);
   await expect(page.locator("#reading")).not.toBeEmpty();
 });
@@ -213,17 +214,22 @@ test("a name that won't do is explained, and typing it doesn't start the game", 
   await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
 });
 
-test("the shared board shows everybody, and a taken name can be changed", async ({ page }) => {
+// Serves the page with a scoreboard address in it, answered by `answer`.
+const shareBoard = async (page, answer) => {
   await page.route("/", async (route) => {
     const page = await route.fetch();
     const html = await page.text();
     await route.fulfill({ response: page, body: html.replace("</head>", '<meta name="scores" content="/scores"></head>') });
   });
-  const others = [{ name: "Ravi", score: 31, planets: 22 }];
+  await page.route("/scores*", (route) => answer(route, route.request().method() === "POST" && route.request().postDataJSON()));
+};
+const others = [{ name: "Ravi", score: 31, planets: 22 }];
+const nameField = (page) => page.getByLabel("Your name, for the top players");
+
+test("the shared board shows everybody, and a taken name can be changed", async ({ page }) => {
   const sent = [];
-  await page.route("/scores*", async (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { players: others } });
-    const body = route.request().postDataJSON();
+  await shareBoard(page, async (route, body) => {
+    if (!body) return route.fulfill({ json: { players: others } });
     sent.push(body);
     if (body.name === "Ravi") return route.fulfill({ status: 409, json: { error: "Somebody else has that name." } });
     const { score, planets } = replay(body.run);
@@ -232,7 +238,7 @@ test("the shared board shows everybody, and a taken name can be changed", async 
 
   await page.goto("/");
   await expect(page.locator("#leader")).toHaveText("Ravi 31");
-  await page.getByLabel("Your name, for the top players").fill("Ravi");
+  await nameField(page).fill("Ravi");
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await flyOnce(page);
   await expect(page.locator("#late-problem")).toHaveText("Somebody else has that name.");
@@ -246,6 +252,77 @@ test("the shared board shows everybody, and a taken name can be changed", async 
   expect(here).toEqual(["Meera"]);
   expect(sent[1].run).toEqual(sent[0].run);
   expect(sent[0].key).toMatch(/^[0-9a-f]{32}$/);
+});
+
+test("a score that can't be sent is kept on the device", async ({ page }) => {
+  await shareBoard(page, (route, body) => (body ? route.abort() : route.fulfill({ json: { players: others } })));
+  await page.goto("/");
+  await expect(page.locator("#leader")).toHaveText("Ravi 31");
+  await nameField(page).fill("Meera");
+  await nameField(page).press("Enter");
+  await flyOnce(page);
+  await expect(page.locator("#place")).toHaveText("Meera is number 1 on this device.");
+});
+
+test("a slow answer doesn't undo a newer one, and a trip is only sent once", async ({ page }) => {
+  let answerFirst;
+  const sent = [];
+  await shareBoard(page, async (route, body) => {
+    if (!body) return (answerFirst ??= () => route.fulfill({ json: { players: others } }));
+    sent.push(body);
+    await new Promise((done) => setTimeout(done, 400));
+    await route.fulfill({ json: { players: [{ name: body.name, score: 40, planets: 25 }], you: null } });
+  });
+  // Storage that forgets everything, as in some private windows.
+  await page.addInitScript(() => (Storage.prototype.setItem = () => { throw new Error("full"); }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await flyOnce(page);
+  const late = page.getByLabel("Add your name to the top players");
+  await late.fill("Meera");
+  await late.press("Enter");
+  await late.press("Enter");
+  await expect(page.locator("#leader")).toHaveText("Meera 40");
+  await answerFirst();
+  await page.waitForTimeout(300);
+  await expect(page.locator("#leader")).toHaveText("Meera 40");
+  expect(sent).toHaveLength(1);
+
+  await page.getByRole("button", { name: "Fly again" }).click();
+  await flyOnce(page);
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1].key).toBe(sent[0].key);
+});
+
+test("all ten players can be seen, whatever the size of the window", async ({ page }) => {
+  const ten = Array.from({ length: 10 }, (_, i) => ({ name: `Player ${i}`, score: 30 - i, planets: 25 - i }));
+  await shareBoard(page, (route) => route.fulfill({ json: { players: ten, you: { name: "Meera", score: 3, rank: 31 } } }));
+  for (const [width, height] of [[1280, 600], [1280, 720], [1440, 900], [1280, 560], [390, 660]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await expect(page.locator("#leader")).toHaveText("Player 0 30");
+    const button = page.locator("#top");
+    if (await button.isVisible()) await button.click();
+    const rows = page.locator("[data-board] li:visible");
+    await expect(rows).toHaveCount(10);
+    await rows.last().scrollIntoViewIfNeeded();
+    await expect(rows.last()).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("the end screen fits a phone on its side, even with a name to change", async ({ page }) => {
+  await shareBoard(page, (route, body) =>
+    body ? route.fulfill({ status: 409, json: { error: "Somebody else has that name. Pick another." } }) : route.fulfill({ json: { players: others } }),
+  );
+  await page.setViewportSize({ width: 667, height: 343 });
+  await page.goto("/");
+  await nameField(page).fill("Ravi");
+  await nameField(page).press("Enter");
+  await flyOnce(page);
+  await expect(page.locator("#late-problem")).toBeVisible();
+  for (const id of ["#final", "#reading", "#join", "#late-problem", "#again", "#home"]) {
+    await expect(page.locator(id)).toBeInViewport({ ratio: 1 });
+  }
 });
 
 test("a trip too long to fly again still ends properly", async ({ page }) => {

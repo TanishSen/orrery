@@ -138,9 +138,12 @@ function tooLong() {
 }
 
 // Sends the run to the board and says where it put the player.
+let sending = null; // the run on its way there, so one trip can't be sent twice at once
 async function save() {
   const sent = run;
+  sending = sent;
   const { problem, shared, you } = await board.save(name, run, flight);
+  if (sending === sent) sending = null;
   if (sent !== run) return; // already flying again
   $("join").hidden = !problem;
   if (problem) {
@@ -259,7 +262,7 @@ $("entry").addEventListener("submit", (event) => {
 });
 $("join").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (readName($("join"), true)) save();
+  if (sending !== run && readName($("join"), true)) save();
 });
 for (const input of document.querySelectorAll("form input")) {
   input.maxLength = LONGEST;

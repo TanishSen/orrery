@@ -48,7 +48,7 @@ export class View {
     this.figure = null;
   }
 
-  // The trip is over: turn the planets it visited into a figure.
+  // The trip is over: turn its planets into a figure, the ones it leapt past too.
   makeFigure(game, planets) {
     const shape = figure(planets);
     const n = shape.points.length;
@@ -423,7 +423,7 @@ export class View {
     // Planets left behind only need their last picture, for the chart at the end.
     // The demo has no chart, so it lets them go.
     if (ahead < -2 && mode === "title") d.sphere = null;
-    else if (ahead < -2) d.sphere?.settle();
+    else if (ahead < -2 && !d.small) d.sphere?.settle();
     if (d.alpha < 0.01 || !this.seen(p, p.ring + 60)) return;
 
     ctx.globalAlpha = d.alpha;

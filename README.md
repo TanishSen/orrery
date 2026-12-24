@@ -15,7 +15,7 @@ Orrery is a one-tap game about a comet and the planets that catch it. It is name
 
 Rings shrink, the comet speeds up, and after a while the planets start to move.
 
-When you miss, the planets you visited leave the chart and make a figure. There are 16 of them, from the Spark to the Orrery, and which one you get depends on how far you went. A line beside it says something about how you flew, taken from the trip itself.
+When you miss, the planets you reached or leapt past leave the chart and make a figure. There are 16 of them, from the Spark to the Orrery, and which one you get depends on how far you went. A line beside it says something about how you flew, taken from the trip itself.
 
 Add your name on the title screen and your best score goes on the top players board.
 
