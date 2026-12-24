@@ -4,7 +4,7 @@ export const TOP = 5; // players in the small live panel
 export const SHOWN = 10; // players on the all-time board
 export const DAY = 24 * 60 * 60 * 1000;
 export const KEEP = 365 * DAY; // a player who stays away this long is forgotten
-export const TRIP_LIFE = 2 * 60 * 60 * 1000; // a game has to be over by then
+export const TRIP_LIFE = 2 * 60 * 60 * 1000; // a game has to be over this long after it begins
 
 export const dayOf = (now) => new Date(now).toISOString().slice(0, 10); // days change at midnight UTC
 

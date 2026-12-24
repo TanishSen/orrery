@@ -6,6 +6,7 @@
 //   connecting    the first try
 //   live          connected, and told about everything as it happens
 //   reconnecting  the connection dropped a moment ago
+//   paused        hung up, because nobody is looking; any touch goes on
 //   offline       no server, or none that answers
 //   demo          connected to a server full of pretend players
 
@@ -50,7 +51,8 @@ export function createLive({ address, store }) {
   function look() {
     let next = "offline";
     if (line && !stale) next = demo ? "demo" : "live";
-    else if (address && !resting && performance.now() - lostAt < GIVE_UP) next = tries || me || stale ? "reconnecting" : "connecting";
+    else if (resting) next = "paused";
+    else if (address && performance.now() - lostAt < GIVE_UP) next = tries || me || stale ? "reconnecting" : "connecting";
     if (next === status) return;
     status = next;
     emit("status", status);
@@ -88,7 +90,7 @@ export function createLive({ address, store }) {
       if (code === FORGOTTEN && socket === line) forgotten();
       if (socket === trying) {
         trying = null;
-        if (!line) again();
+        if (!line || leaving) again();
       } else if (socket === line) lost();
     };
   }
@@ -241,9 +243,10 @@ export function createLive({ address, store }) {
     if (run) emit("void", { run });
   }
 
-  // They asked for that in another tab, or their name was taken away.
-  function forgotten() {
-    if (!me && !token()) return;
+  // They asked for that in another tab, or their name was taken away. This one may
+  // not have heard yet who they were.
+  function forgotten(elsewhere = false) {
+    if (!elsewhere && !me && !token()) return;
     nobody();
     emit("forgotten");
   }
@@ -346,13 +349,13 @@ export function createLive({ address, store }) {
     forget() {
       wanted = "";
       if (!me && !token()) return true;
+      const asked = leaving;
       leaving = true;
       store.set("forget", "1");
       if (me) say({ t: "forget" });
-      else if (open()) return true; // it is being done already
-      const now = open();
+      else if (open() && !asked) connect(); // it didn't know this secret, so ask once more
       know(null);
-      return now;
+      return open();
     },
     // What the player is looking at: "title", "play" or "over".
     set doing(value) {
@@ -385,7 +388,7 @@ export function createLive({ address, store }) {
     // has been forgotten, and then so has this one.
     addEventListener("storage", ({ key, newValue }) => {
       if (key !== "orrery.token") return;
-      if (!newValue) forgotten();
+      if (!newValue) forgotten(true);
       else if (!me) connect();
     });
     // Coming back to a page the browser had put away.

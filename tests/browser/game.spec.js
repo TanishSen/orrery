@@ -98,6 +98,7 @@ test("a pause just after losing the comet holds the score back", async ({ page }
 });
 
 test("the demo does not pile up planets it has left behind", async ({ page }) => {
+  test.slow(); // twenty seconds of the game, and Safari's engine takes a minute over it in CI
   await page.goto("/");
   await page.waitForFunction(() => globalThis.orrery.game.at >= 5);
   await page.waitForTimeout(100);
@@ -181,11 +182,13 @@ test("nothing covers the score, the sound or the end of a trip", async ({ page, 
   await server.fill(Array.from({ length: 7 }, (_, i) => [`${LONG.slice(0, 14)} ${i}`, 90 - i]));
   await page.goto("/");
   await play(page);
-  await playTo(page, 1);
-  await page.evaluate(() => (document.getElementById("score").textContent = "118"));
-  for (const [width, height] of SIZES) {
+  for (const [i, [width, height]] of SIZES.entries()) {
+    // On to another planet now and then, or the trip ends while we are looking.
+    if (i % 3 === 0) await playTo(page, 1 + (await page.evaluate(() => globalThis.orrery.game.score)));
+    await page.evaluate(() => (document.getElementById("score").textContent = "118"));
     await page.setViewportSize({ width, height });
     await settled(page, ["#live", "#score", "#sound"], `playing at ${width}x${height}`);
+    await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
   }
   await loseComet(page);
   await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();

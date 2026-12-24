@@ -43,7 +43,7 @@ It is plain JavaScript on a canvas, with no framework and no build step.
 - **It can always be won.** A test plays 50 games up to planet 80 and checks that every planet can be reached.
 - **It respects your settings.** If your device asks for less motion, the planets and sky stop turning and the demo behind the title holds still.
 - **Scores have to be flown.** The server picks the seed of every game, and each one can be used once. The browser never sends a score, only the moments you let go. The server flies the same game as you play and works the score out for itself, no faster than the comet can go.
-- **Live means live.** The panel says Live, Reconnecting, Offline or Demo, and only counts people the server can hear. A tab left open is idle after a minute, and gone soon after it hangs up.
+- **Live means live.** The panel says Live, Reconnecting, Paused, Offline or Demo, and only counts people the server can hear. A tab left open is idle after a minute. After ten it hangs up and says Paused, until somebody touches it or moves the mouse.
 - **It never gets in the way.** The game doesn't wait for the server. If the line drops, you fly on, and the trip still counts when the line is back. The glass clears when the comet passes under it.
 - **It keeps to itself.** There are no trackers, no passwords and no email addresses. See below.
 

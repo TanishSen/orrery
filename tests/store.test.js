@@ -159,6 +159,24 @@ for (const [kind, make] of Object.entries(makers)) {
       assert.equal(await store.trip("nothing"), null);
     });
 
+    test("a trip keeps the last release, even one as the connection ended", async () => {
+      const { clock, store } = await setUp("Asha");
+      await store.openTrip({ id: "t", seed: 7, at: clock.time });
+      await store.begin("t", "id-Asha", { wide: true, start: -1 });
+      await store.hold("t", [120, 240], 300);
+      await store.hold("t", [120, 240, 299], 300);
+      await store.hold("t", [120, 240], 300);
+      assert.deepEqual((await store.trip("t")).releases, [120, 240, 299]);
+    });
+
+    test("a player keeps the earlier of two times for the same score", async () => {
+      const { clock, store, sit } = await setUp("Asha", "Ravi");
+      const at = clock.time - 1000;
+      await store.update([sit("Asha", { score: 8, at: at + 900 }), sit("Ravi", { score: 8, at: at + 500 })]);
+      const { top } = await store.update([sit("Asha", { score: 8, at, conn: "older" })]); // heard late
+      assert.deepEqual(top.map((p) => p.name), ["Asha", "Ravi"]);
+    });
+
     test("two who reach a score in the same moment stay in the order they got there", async () => {
       const { clock, store, sit } = await setUp("Asha", "Ravi");
       const at = clock.time - 300;
@@ -217,6 +235,8 @@ for (const [kind, make] of Object.entries(makers)) {
       await store.forget("id-Asha");
       const seen = await store.update([sit("Asha", { score: 9 })]); // a last word from their connection
       assert.deepEqual([seen.top, seen.here, await store.board(), await store.find("secret-Asha")], [[], 0, [], null]);
+      assert.deepEqual(seen.gone, ["id-Asha"]); // for a server that missed the news
+      assert.equal(await store.about("id-Asha"), null);
       assert.deepEqual(await store.taken(["asha"]), [false]);
     });
 
@@ -226,6 +246,13 @@ for (const [kind, make] of Object.entries(makers)) {
       assert.equal(await store.find("secret-Asha"), null);
       assert.equal(await store.register({ id: "x", token: "y", name: "Asha", nameId: "asha" }), null);
       assert.equal(await store.remove("asha"), false);
+    });
+
+    test("nobody can take a name while it is being removed", async () => {
+      const { store } = await setUp("Asha");
+      const removed = store.remove("asha");
+      const taken = store.register({ id: "x", token: "y", name: "Asha", nameId: "asha" });
+      assert.deepEqual([await removed, await taken], [true, null]);
     });
 
     test("too much of anything is noticed", async () => {

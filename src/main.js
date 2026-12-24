@@ -322,15 +322,21 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-window.addEventListener("pointerdown", (event) => {
+// The touch that wakes the panel does nothing else, unless a trip is going on.
+const woke = () => {
+  const slept = live.status === "paused" && mode !== "play";
   live.touch();
-  if (event.button || event.target.closest("button, a, form, dialog, [data-board]")) return;
+  return slept;
+};
+window.addEventListener("pointerdown", (event) => {
+  if (woke() || event.button || event.target.closest("button, a, form, dialog, [data-board]")) return;
   press();
 });
+// Somebody who only watches is still there.
+window.addEventListener("pointermove", () => live.touch(), { passive: true });
 window.addEventListener("keydown", (event) => {
   if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-  live.touch();
-  if (document.querySelector("dialog[open]") || event.target.closest?.("input")) return;
+  if (woke() || document.querySelector("dialog[open]") || event.target.closest?.("input")) return;
   if (event.key === "Escape" || event.key === "p") return pause(!paused);
   if (![" ", "Enter", "ArrowUp"].includes(event.key)) return;
   if (event.target.closest?.("button, a")) return; // let the button do its job
@@ -348,7 +354,7 @@ $("again").addEventListener("click", start);
 $("home").addEventListener("click", home);
 $("top").addEventListener("click", () => $("players").showModal());
 $("about").addEventListener("click", () => {
-  $("forget-later").hidden = true;
+  $("forget-later").textContent = "";
   $("privacy").showModal();
 });
 for (const dialog of document.querySelectorAll("dialog")) {
@@ -358,8 +364,10 @@ for (const dialog of document.querySelectorAll("dialog")) {
 $("forget").addEventListener("click", () => {
   const done = live.forget();
   forgetHere();
-  $("forget-later").hidden = done;
-  if (!done) return;
+  if (!done) {
+    $("forget-later").textContent = "You are not connected now. You will be forgotten as soon as this page is open with a connection.";
+    return;
+  }
   $("privacy").close();
   $("say").textContent = "You have been forgotten.";
 });

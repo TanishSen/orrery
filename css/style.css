@@ -316,6 +316,11 @@ dialog::backdrop {
   text-wrap: pretty;
 }
 
+/* Always there, so that a screen reader hears it fill. */
+#forget-later:empty {
+  margin-top: -16px;
+}
+
 [data-joining] #play {
   opacity: 0.7;
 }
@@ -929,6 +934,9 @@ footer :is(a, button) {
   }
   .over button {
     min-height: 44px;
+  }
+  [data-mode="over"] #live {
+    top: calc(10px + env(safe-area-inset-top));
   }
   [data-mode="over"] footer {
     display: none;

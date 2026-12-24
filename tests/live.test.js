@@ -447,6 +447,102 @@ test("a trip that was open for hours isn't said to count", async () => {
   await pause(150); // the store clears away what is too old
   a.say({ t: "fly", game: a.welcome.game.id, from: 0, releases: run.releases, step: steps });
   assert.match((await a.until("void")).reason, /open for too long/);
+  await pause(150);
+  assert.equal(a.got.some((m) => m.t === "live" && m.top.some((p) => p.score)), false); // and earns no place
+});
+
+test("a trip has two hours from when it begins, not from when its seed was given", async () => {
+  const { url, clock } = await serve();
+  const a = await connect(url);
+  await a.join("Asha");
+  clock.skip(119 * 60 * 1000); // the title was open all this time
+  await a.heard();
+  const { run, steps, news } = fly({ seed: a.welcome.game.seed, goal: 6 });
+  a.say({ t: "start", game: a.welcome.game.id, wide: true, start: -1 });
+  await a.heard();
+  clock.skip(5 * 60 * 1000);
+  await pause(150);
+  a.say({ t: "fly", game: a.welcome.game.id, from: 0, releases: run.releases, step: steps });
+  assert.equal((await a.until("over")).score, news.at(-1).score);
+});
+
+test("a trip that ends elsewhere while the player comes back still counts", async () => {
+  const { url, clock, store } = await serve();
+  const a = await connect(url);
+  const { token, me } = await a.join("Asha");
+  const { id } = a.welcome.game;
+  await a.play(clock, a.welcome.game, { goal: 9, upTo: 4 });
+  await a.heard();
+  const b = await connect(url, { token, game: id });
+  assert.equal(b.welcome.game.id, id);
+  // Between that welcome and what comes now, another server ends the trip.
+  await store.finish(id, me.id, { score: 12, planets: 9, catches: 8, grazes: 0, leaps: 0 });
+  b.say({ t: "start", game: id, wide: true, start: -1 });
+  const over = await b.until("over");
+  assert.deepEqual([over.game, over.score, over.me.best, over.me.trips], [id, 12, 12, 1]);
+  assert.equal(b.got.some((m) => m.t === "void"), false);
+  assert.notEqual(over.next.id, id);
+});
+
+test("a trip given up elsewhere isn't said to count", async () => {
+  const { url, clock, store } = await serve();
+  const a = await connect(url);
+  await a.join("Asha");
+  const { run, steps } = fly({ seed: a.welcome.game.seed, goal: 6 });
+  a.say({ t: "start", game: a.welcome.game.id, wide: true, start: -1 });
+  await a.heard();
+  clock.skip((steps / 120) * 1000);
+  await store.drop(a.welcome.game.id);
+  a.say({ t: "fly", game: a.welcome.game.id, from: 0, releases: run.releases, step: steps });
+  await a.until("void");
+  await pause(150);
+  assert.equal(a.got.some((m) => m.t === "over"), false);
+  assert.equal(a.got.some((m) => m.t === "live" && m.top.some((p) => p.score)), false); // nor earns a place
+});
+
+test("a trip that counted elsewhere is still said to count hours later", async () => {
+  const { url, clock, store } = await serve();
+  const a = await connect(url);
+  const { me } = await a.join("Asha");
+  const { id, seed } = a.welcome.game;
+  const { run, steps } = fly({ seed, goal: 6 });
+  a.say({ t: "start", game: id, wide: true, start: -1 });
+  await a.heard();
+  await store.finish(id, me.id, { score: 12, planets: 9, catches: 8, grazes: 0, leaps: 0 });
+  clock.skip(119.5 * 60 * 1000);
+  a.say({ t: "fly", game: id, from: 0, releases: run.releases, step: steps });
+  assert.equal((await a.until("over")).score, 12);
+  // And the next one can be flown as usual.
+  const { next } = await a.until("over");
+  const { score } = await a.play(clock, next);
+  assert.equal((await a.until((m) => m.t === "over" && m.game === next.id)).score, score);
+});
+
+test("everybody hears once that somebody reached 25, however often they do", async () => {
+  const { url, clock } = await serve({ limits: { visits: 1000, joins: 1000, burst: 1000 } });
+  const [a, watcher] = await Promise.all([connect(url), connect(url)]);
+  await a.join("Asha");
+  let game = a.welcome.game;
+  for (let i = 0; i < 2; i++) {
+    const { id } = game;
+    await a.play(clock, game, { goal: 27 });
+    game = (await a.until((m) => m.t === "over" && m.game === id)).next;
+  }
+  await pause(100);
+  const marks = watcher.got.flatMap((m) => m.news ?? []).filter((n) => n.kind === "mark" && n.score === 25);
+  assert.equal(marks.length, 1);
+});
+
+test("somebody whose name was taken away is signed out, even if nobody said so", async () => {
+  const { url, store } = await serve();
+  const [a, watcher] = await Promise.all([connect(url), connect(url)]);
+  await a.join("Asha");
+  await watcher.join("Ravi");
+  store.publish = async () => {}; // the news is lost
+  await store.remove("asha");
+  await pause(300);
+  assert.equal(a.closed, 4001);
+  assert.equal(watcher.closed, null);
 });
 
 test("a player can be forgotten", async () => {
@@ -495,6 +591,29 @@ test("a score from just before midnight isn't counted the next day", async () =>
   a.say({ t: "fly", game: a.welcome.game.id, from: 0, releases: run.releases.slice(0, releases), step });
   const { top } = await a.until((m) => m.t === "live" && m.top[0]?.run === score, from);
   assert.deepEqual(top.map((p) => p.score), [0]);
+});
+
+test("coming back after midnight doesn't bring yesterday's score along", async () => {
+  const { url, clock } = await serve();
+  const day = 24 * 60 * 60 * 1000;
+  const left = () => day - (clock.now() % day);
+  clock.skip((left() + day - 10 * 60_000) % day);
+  const a = await connect(url);
+  const { token } = await a.join("Asha");
+  const { id } = a.welcome.game;
+  const { news, run } = await a.play(clock, a.welcome.game, { goal: 9, upTo: 7 });
+  assert.ok(news[6].score > 0);
+  await a.sees((m) => m.top[0]?.score === news[6].score);
+  a.socket.terminate();
+  await pause(60);
+  clock.skip(left() + 1000);
+  const b = await connect(url, { token, game: id });
+  b.say({ t: "start", game: id, wide: true, start: -1 });
+  await b.until((m) => m.t === "live" && m.top[0]?.state === "playing" && m.top[0]?.run === news[6].score);
+  assert.equal(b.top()[0].score, 0);
+  // What they score from here on is today's.
+  b.say({ t: "fly", game: id, from: 0, releases: run.releases, step: news.at(-1).step });
+  assert.equal((await b.until("over")).me.today, news.at(-1).score);
 });
 
 test("a player below the best five hears when somebody passes them", async () => {
