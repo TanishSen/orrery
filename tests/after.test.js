@@ -2,32 +2,12 @@
 // planets make, the line about the player, and the names on the board.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STEP, createGame, release, shouldRelease, step, takeOver } from "../src/engine.js";
+import * as maths from "../src/maths.js";
 import { MOST, figure, nextFigure } from "../src/figures.js";
 import { nameId, nameProblem, tidyName } from "../src/names.js";
 import { reading } from "../src/reading.js";
-import { headingOf, isRun, replay } from "../src/replay.js";
-
-// Plays a game the way the page does, and writes down the run as it goes.
-function fly({ seed, wide = true, start = -1, goal = 8, wait = 0.55 }) {
-  const game = createGame({ seed, heading: headingOf(wide), demo: start >= 0 });
-  const run = { seed, wide, start, releases: [] };
-  for (let now = 0; now < 200000; now++) {
-    if (now === start) takeOver(game);
-    if (now < start) {
-      if (shouldRelease(game)) release(game);
-    } else {
-      const done = game.score >= goal;
-      const away = game.planets.slice(game.at + 1).every((p) => {
-        const c = game.comet;
-        return (p.x - c.x) * Math.cos(c.heading) + (p.y - c.y) * Math.sin(c.heading) < 0;
-      });
-      if ((done ? away : shouldRelease(game, wait)) && release(game)) run.releases.push(now);
-    }
-    for (const event of step(game, STEP)) if (event.type === "lost") return { run, game };
-  }
-  throw new Error("the comet was never lost");
-}
+import { Trip, isRun, replay } from "../src/replay.js";
+import { fly } from "./fly.js";
 
 test("a run flown again gives the same score", () => {
   for (let seed = 1; seed <= 30; seed++) {
@@ -39,24 +19,51 @@ test("a run flown again gives the same score", () => {
   }
 });
 
-// Browsers round sines and cosines differently in the last digit, and the server
-// has to agree with all of them.
-test("a run flown in another browser still scores the same", () => {
-  const runs = Array.from({ length: 25 }, (_, i) => fly({ seed: 900 + i, goal: 25, start: i * 500 }));
+test("a run followed as it happens scores the same at every point", () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const { run, news, game } = fly({ seed, wide: seed % 2 === 0, start: seed % 3 ? seed * 200 : -1, goal: 4 + (seed % 20) });
+    const trip = new Trip(run);
+    for (const { releases, step, score } of news) {
+      trip.releases = run.releases.slice(0, releases);
+      assert.equal(trip.fly(step), true);
+      assert.equal(trip.game.score, score);
+    }
+    assert.deepEqual(trip.result, replay(run));
+    assert.equal(trip.result.score, game.score);
+  }
+});
+
+// Browsers round sines and cosines differently in the last digit, and a few planets
+// later that is the difference between a catch and a miss. So the game has its own.
+test("a run doesn't depend on how a browser rounds its sines", () => {
+  const runs = Array.from({ length: 25 }, (_, i) => fly({ seed: 900 + i, goal: 40, start: i * 500 }));
+  const exact = ["abs", "ceil", "floor", "imul", "max", "min", "round", "sqrt"];
   const real = {};
-  let n = 1;
-  for (const name of ["sin", "cos", "atan2", "atan", "exp", "hypot"]) {
+  for (const name of Object.getOwnPropertyNames(Math)) {
+    if (typeof Math[name] !== "function" || exact.includes(name)) continue;
     real[name] = Math[name];
-    Math[name] = (...args) => {
-      n = (n * 48271) % 2147483647;
-      return real[name](...args) * (1 + ((n % 5) - 2) * Number.EPSILON);
-    };
+    Math[name] = () => assert.fail(`the game asked for Math.${name}`);
   }
   try {
     for (const { run, game } of runs) assert.equal(replay(run)?.score, game.score);
   } finally {
     Object.assign(Math, real);
   }
+});
+
+test("its own sines are as good as the browser's", () => {
+  const near = (mine, theirs, what) => assert.ok(Math.abs(mine - theirs) <= 4e-16 * Math.max(1, Math.abs(theirs)), `${what}: ${mine} and ${theirs}`);
+  for (let i = -4000; i <= 4000; i++) {
+    const x = i * 0.0371 + (i % 7) * 1e-5;
+    near(maths.sin(x), Math.sin(x), `sin ${x}`);
+    near(maths.cos(x), Math.cos(x), `cos ${x}`);
+    near(maths.atan(x), Math.atan(x), `atan ${x}`);
+    const y = ((i * 7919) % 4001) * 0.11 - 200;
+    assert.ok(Math.abs(maths.atan2(y, x) - Math.atan2(y, x)) < 2e-15, `atan2 ${y} ${x}`);
+    near(maths.exp(-Math.abs(x) / 9), Math.exp(-Math.abs(x) / 9), `exp ${x}`);
+    assert.ok(Math.abs(maths.hypot(x, y) / Math.hypot(x, y) - 1) < 5e-16, `hypot ${x} ${y}`);
+  }
+  assert.deepEqual([maths.atan2(0, 0), maths.atan2(1, 0), maths.atan2(-1, 0), maths.sin(0), maths.exp(0)], [0, Math.PI / 2, -Math.PI / 2, 0, 1]);
 });
 
 test("a made-up run is turned away", () => {

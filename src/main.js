@@ -1,7 +1,9 @@
 import { createBoard } from "./board.js";
 import { STEP, createGame, release, shouldRelease, step, takeOver } from "./engine.js";
 import { nextFigure } from "./figures.js";
+import { createLive } from "./live.js";
 import { LONGEST, nameProblem, tidyName } from "./names.js";
+import { createPanel, place } from "./panel.js";
 import { reading } from "./reading.js";
 import { headingOf, replay } from "./replay.js";
 import { createSound } from "./sound.js";
@@ -27,6 +29,11 @@ const store = {
       localStorage.setItem(`orrery.${key}`, value);
     } catch {}
   },
+  remove: (key) => {
+    try {
+      localStorage.removeItem(`orrery.${key}`);
+    } catch {}
+  },
 };
 
 let mode; // "title", "play" or "over"
@@ -42,15 +49,18 @@ let flight; // how the last trip went
 let name = tidyName(store.get("name"));
 
 const board = createBoard(store);
+const panel = createPanel({ store, quiet });
+const live = createLive({ address: document.querySelector('meta[name="live"]')?.content, store });
 const DEMO_LIMIT = 30 * 60 * 120; // steps. After half an hour the demo starts over
 
 function show(next) {
-  mode = next;
+  mode = live.doing = panel.mode = next;
   page.dataset.mode = next;
 }
 
 function newGame(demo) {
-  run = { seed: Math.floor(Math.random() * 2 ** 31), wide: view.wide, start: -1, releases: [] };
+  // The server hands out the seeds, so a game that counts can't be practised first.
+  run = { seed: live.ticket?.seed ?? Math.floor(Math.random() * 2 ** 31), wide: view.wide, start: -1, releases: [] };
   steps = 0;
   game = createGame({ seed: run.seed, heading: headingOf(run.wide), demo });
   view.reset();
@@ -65,33 +75,62 @@ function veil() {
   $("veil").animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, easing: "ease-out" });
 }
 
-// Takes the name out of a form. Returns false, and says why, if it won't do.
-function readName(form, needed) {
-  const input = form.querySelector("input");
-  const typed = tidyName(input.value);
-  const problem = typed || needed ? nameProblem(typed) : "";
-  complain(form, problem);
+// Takes the name from the title. Returns false, and says why, if it won't do.
+function readName() {
+  const typed = tidyName($("name").value);
+  const problem = typed ? nameProblem(typed) : "Add a name to play.";
+  complain(problem);
   if (problem) {
-    input.focus();
+    $("name").focus();
     return false;
   }
-  name = typed;
-  store.set("name", name);
-  for (const other of document.querySelectorAll("form input")) other.value = name;
+  rename(typed);
   return true;
 }
 
-function complain(form, problem) {
-  const input = form.querySelector("input");
-  form.querySelector(".problem").textContent = problem;
-  if (problem) input.setAttribute("aria-invalid", "true");
-  else input.removeAttribute("aria-invalid");
+function rename(value) {
+  name = value;
+  store.set("name", name);
+  $("name").value = name;
+  board.know(live.me, name);
+}
+
+function complain(problem) {
+  $("name-problem").textContent = problem;
+  if (problem) $("name").setAttribute("aria-invalid", "true");
+  else $("name").removeAttribute("aria-invalid");
   measure();
 }
 
-function start() {
+// The name belongs to somebody else. Offers another, if there is one.
+function refuse({ problem, other }) {
+  if (mode !== "title") home();
+  rename(live.me?.name ?? "");
+  if (other) $("name").value = other;
+  complain(problem);
+  $("name").focus();
+}
+
+// Nobody flies without a name. The first time, the server has to agree to it.
+let joining = false;
+async function start() {
+  if (joining || (mode === "title" && !readName())) return;
+  if (live.me?.name !== name || (mode === "over" && !live.ticket)) {
+    const from = mode;
+    joining = true;
+    page.toggleAttribute("data-joining", true);
+    const answer = await live.join(name);
+    if (!answer.problem) await live.ready();
+    joining = false;
+    page.toggleAttribute("data-joining", false);
+    if (mode !== from) return;
+    if (answer.problem) return refuse(answer);
+  }
+  begin();
+}
+
+function begin() {
   if (mode === "title") {
-    if (!readName($("entry"))) return;
     takeOver(game);
     run.start = steps;
     view.clearRoute();
@@ -99,6 +138,8 @@ function start() {
     newGame(false);
     veil();
   }
+  verdict = null;
+  live.begin(run, steps);
   setScore(0);
   show("play");
   document.activeElement?.blur();
@@ -120,14 +161,12 @@ function end() {
   $("fact").textContent = fact;
   $("best").textContent = record ? "Your best yet." : best ? `Your best is ${best}.` : "";
   $("next").textContent = next ? `${next.more === 1 ? "One more planet makes" : `${next.more} more planets make`} the ${next.name}.` : "";
-  $("place").textContent = "";
+  here = game.score ? board.keep(flight) : 0;
   $("say").textContent = `Score ${game.score}. Your planets made the ${view.figure.name}. ${line} ${fact} ${$("best").textContent}`;
-  $("join").hidden = Boolean(name) || !game.score;
-  complain($("join"), "");
-  if (name && game.score) save();
   sound.lost();
   endedAt = performance.now();
   show("over");
+  tellPlace();
   measure();
 }
 
@@ -137,29 +176,61 @@ function tooLong() {
   return { score, catches, grazes, planets: game.at - game.from + 1, leaps: 0, slipped: false, wait: 0 };
 }
 
-// Sends the run to the board and says where it put the player.
-let sending = null; // the run on its way there, so one trip can't be sent twice at once
-async function save() {
-  const sent = run;
-  sending = sent;
-  const { problem, shared, you } = await board.save(name, run, flight);
-  if (sending === sent) sending = null;
-  if (sent !== run) return; // already flying again
-  $("join").hidden = !problem;
-  if (problem) {
-    complain($("join"), problem);
-    forget();
-  } else if (you) {
-    $("place").textContent = `${name} is number ${you.rank} ${shared ? "of all players" : "on this device"}.`;
-  }
-  measure();
+// Says where the trip put the player, once the server has flown it too.
+let verdict = null; // what the server made of the last trip
+let here = 0; // where it stands on this device
+function tellPlace() {
+  let text = "";
+  if (!game.score) text = "";
+  else if (verdict?.me) {
+    const { rank, rankToday } = verdict.me;
+    text = `You are ${place(rankToday)} today and ${place(rank)} of all time.`;
+  } else if (verdict) text = `${verdict.reason ?? "That trip could not be checked."} It stays on this device.`;
+  else if (!live.follows(run)) text = `${name} is number ${here} on this device.`;
+  else if (live.status !== "live" && live.status !== "demo") text = "This trip will count when you are connected again.";
+  $("place").textContent = text;
 }
 
-// The name belongs to somebody else, so don't offer it again.
-function forget() {
-  name = "";
-  store.set("name", "");
-  $("entry").querySelector("input").value = "";
+live.on("status", (status) => {
+  panel.status = status;
+  if (status === "offline") board.share(null);
+  if (mode === "over") tellPlace();
+});
+live.on("me", (me) => {
+  panel.me = me;
+  board.know(me, name);
+  if (mode !== "play" && me) best = Math.max(best, me.best);
+});
+live.on("live", (view) => panel.show(view));
+live.on("rank", (rank) => (panel.rank = rank));
+live.on("board", (players) => board.share(players));
+live.on("over", ({ run: flown, me }) => judge({ run: flown, me }));
+live.on("void", ({ run: flown, reason }) => judge({ run: flown, reason }));
+live.on("refused", (answer) => mode === "title" && refuse(answer));
+live.on("ticket", ({ seed }) => {
+  if (mode !== "title" || joining || seed === run.seed) return lift();
+  demo();
+  veil();
+  lift();
+});
+live.on("forgotten", () => {
+  best = 0;
+  store.set("best", 0);
+  board.clear();
+  rename("");
+});
+
+function judge(answer) {
+  if (answer.run !== run) return;
+  verdict = answer;
+  if (mode === "over") tellPlace();
+}
+
+// The sky waits a moment behind the veil, so that it opens on the server's seed.
+function lift() {
+  if (!page.hasAttribute("data-waiting")) return;
+  page.removeAttribute("data-waiting");
+  veil();
 }
 
 // Back to the title, with the top players in view.
@@ -168,7 +239,6 @@ function home() {
   demo();
   veil();
   measure();
-  board.load(name);
   if (!view.boardWidth) $("players").showModal();
 }
 
@@ -196,6 +266,7 @@ function press() {
   if (mode === "play") {
     if (release(game)) {
       run.releases.push(steps);
+      live.progress(run, steps);
       sound.letGo();
     }
   } else if (mode === "title" || performance.now() - endedAt > 600) start();
@@ -216,6 +287,7 @@ function advance(dt) {
           sound.caught(game.catches, event.graze);
         }
       }
+      if (mode === "play") live.progress(run, steps);
     }
   }
   if (mode === "title" && steps > DEMO_LIMIT) {
@@ -239,18 +311,21 @@ function frame(now) {
     // Watch the comet go for a moment before the score comes up.
     if (mode === "play" && view.lostFor > 0.7) end();
     view.draw(game, mode, dt);
+    panel.follow(view.onScreen(game.comet));
     if (mode === "over" && view.landed() > landed) sound.landed(landed++);
   }
   requestAnimationFrame(frame);
 }
 
 window.addEventListener("pointerdown", (event) => {
+  live.touch();
   if (event.button || event.target.closest("button, a, form, dialog, [data-board]")) return;
   press();
 });
 window.addEventListener("keydown", (event) => {
   if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-  if ($("players").open || event.target.closest?.("input")) return;
+  live.touch();
+  if (document.querySelector("dialog[open]") || event.target.closest?.("input")) return;
   if (event.key === "Escape" || event.key === "p") return pause(!paused);
   if (![" ", "Enter", "ArrowUp"].includes(event.key)) return;
   if (event.target.closest?.("button, a")) return; // let the button do its job
@@ -261,21 +336,27 @@ $("entry").addEventListener("submit", (event) => {
   event.preventDefault();
   start();
 });
-$("join").addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (sending !== run && readName($("join"), true)) save();
-});
-for (const input of document.querySelectorAll("form input")) {
-  input.maxLength = LONGEST;
-  input.value = name;
-  input.addEventListener("input", () => complain(input.form, ""));
-}
+$("name").maxLength = LONGEST;
+$("name").value = name;
+$("name").addEventListener("input", () => complain(""));
 $("again").addEventListener("click", start);
 $("home").addEventListener("click", home);
 $("top").addEventListener("click", () => $("players").showModal());
-$("players").addEventListener("click", (event) => {
-  // The dialog fills the screen, so a tap that misses the list closes it.
-  if (!event.target.closest("[data-board]")) $("players").close();
+$("about").addEventListener("click", () => $("privacy").showModal());
+for (const dialog of document.querySelectorAll("dialog")) {
+  // A dialog fills the screen, so a tap that misses what it says closes it.
+  dialog.addEventListener("click", (event) => event.target.closest("[data-board], .prose") || dialog.close());
+}
+$("forget").addEventListener("click", () => {
+  live.forget();
+  if (!live.me) {
+    best = 0;
+    store.set("best", 0);
+    board.clear();
+    rename("");
+  }
+  $("privacy").close();
+  $("say").textContent = "You have been forgotten.";
 });
 $("resume").addEventListener("click", () => pause(false));
 $("sound").addEventListener("click", (event) => {
@@ -315,7 +396,10 @@ document.fonts?.load("italic 500 20px Cormorant");
 document.fonts?.ready.then(measure);
 demo();
 show("title");
-board.load(name);
+board.know(null, name);
+panel.status = live.status;
+if (live.status === "offline") lift();
+else setTimeout(lift, 700);
 requestAnimationFrame(frame);
 
 // Handy in the console, and for the browser tests.
@@ -326,5 +410,6 @@ globalThis.orrery = {
   get run() {
     return run;
   },
+  live,
   view,
 };

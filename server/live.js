@@ -1,0 +1,468 @@
+// The live game: who is here, what they are flying, and who is ahead. It works with
+// any WebSocket that behaves like the ones from `ws`, and keeps what has to last in
+// a store, so many of these can run side by side.
+//
+// Nothing a browser says about its score is believed. It is handed the seed of its
+// next game, says when the player let go, and the same game is flown again here.
+
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import { nameId, tidyName } from "../src/names.js";
+import { HOUR, MOST_RELEASES, Trip, isStart } from "../src/replay.js";
+import { freeName, nameTrouble } from "./names.js";
+import { NOBODY, dayOf } from "./rules.js";
+
+export const VERSION = 1;
+export const LARGEST = 64 * 1024; // of one message, in bytes. A long trip is about 20 KB
+const STEPS = 120; // a second
+const MILESTONE = 25; // points between one mention and the next
+
+const TIMES = {
+  flush: 300, // changes are gathered for this long before everybody hears
+  refresh: 15_000, // how often each player is written down as still here
+  lease: 40_000, // how long that lasts, if a server stops without a word
+  grace: 45_000, // how long a player who lost their connection keeps their place
+  silence: 45_000, // a connection this quiet is dead
+  flying: 30_000, // without letting go for this long, nobody is really playing
+  idle: 60_000,
+  turn: 0, // when to ask a browser to connect again. 0 is never
+};
+
+const LIMITS = {
+  visits: 60, // connections a minute from one address
+  joins: 20, // new players in ten minutes from one address
+  renames: 6, // new names in ten minutes for one player
+  burst: 40, // messages at once from one connection
+  each: 15, // and how many more it may send each second
+};
+
+const hash = (text) => createHash("sha256").update(text).digest("hex");
+const whole = (n, most) => Number.isInteger(n) && n >= 0 && n <= most;
+const hangUp = (socket) => (socket.terminate ? socket.terminate() : socket.close());
+
+export function createLive({ store, demo = false, times = {}, limits = {}, log = console.error, now = Date.now }) {
+  const T = { ...TIMES, ...times };
+  const L = { ...LIMITS, ...limits };
+  const conns = new Set();
+  let seen = NOBODY; // the newest thing everybody should see
+  let sent = ""; // what the browsers have
+  let news = [];
+  let stale = false; // the store can't be reached
+  let deaf = null; // a promise while listening is being set up, and what stops it
+  let refreshing = null;
+
+  // --- Everybody's view -----------------------------------------------------
+
+  let changes = new Map(); // connection id -> the last change
+  let waiting = null;
+  let flushing = Promise.resolve();
+
+  function schedule() {
+    waiting ??= setTimeout(flush, T.flush);
+  }
+
+  function flush() {
+    clearTimeout(waiting);
+    waiting = null;
+    flushing = flushing.then(async () => {
+      const batch = [...changes.values()];
+      const told = news;
+      changes = new Map();
+      news = [];
+      try {
+        const next = await store.update(batch, told);
+        setStale(false);
+        const fresh = next.news.length || plain(next) !== plain(seen);
+        show(next);
+        if (fresh) await store.publish(next);
+      } catch (error) {
+        log("Orrery live, saving:", error);
+        setStale(true);
+        for (const change of batch) if (!changes.has(change.conn)) changes.set(change.conn, change);
+        waiting ??= setTimeout(flush, 2000);
+      }
+    });
+    return flushing;
+  }
+
+  const plain = ({ v, news: _, ...rest }) => JSON.stringify(rest);
+
+  function show(next) {
+    if (next.v <= seen.v) return;
+    if (next.boards !== seen.boards) tellBoard();
+    seen = next;
+    const { v, boards, ...view } = next;
+    const text = JSON.stringify({ t: "live", ...view });
+    if (text === sent) return;
+    sent = text;
+    for (const conn of conns) if (conn.greeted) conn.write(text);
+    tellRanks();
+  }
+
+  function setStale(value) {
+    if (stale === value) return;
+    stale = value;
+    for (const conn of conns) if (conn.greeted) conn.send({ t: "stale", stale });
+  }
+
+  async function tellBoard() {
+    try {
+      const text = JSON.stringify({ t: "board", players: await store.board() });
+      for (const conn of conns) if (conn.greeted) conn.write(text);
+    } catch (error) {
+      log("Orrery live, board:", error);
+    }
+  }
+
+  // Tells players outside the top where they stand, a little less often.
+  let ranking = null;
+  function tellRanks() {
+    ranking ??= setTimeout(async () => {
+      ranking = null;
+      const below = [...conns].filter((c) => c.player && !seen.top.some((p) => p.id === c.player.id));
+      if (!below.length) return;
+      try {
+        const ranks = await store.ranks(below.map((c) => c.player.id));
+        below.forEach((conn, i) => {
+          const text = JSON.stringify({ t: "rank", ...ranks[i] });
+          if (conn.rank !== text) conn.write((conn.rank = text));
+        });
+      } catch (error) {
+        log("Orrery live, ranks:", error);
+      }
+    }, T.flush * 4);
+  }
+
+  // Listens to the other servers while anybody is here.
+  function wake() {
+    deaf ??= store.subscribe(show, () => conns.size && !stale && flush()).catch((error) => {
+      log("Orrery live, listening:", error);
+      deaf = null;
+      setStale(true);
+    });
+    refreshing ??= setInterval(refresh, T.refresh);
+    return deaf;
+  }
+
+  async function rest() {
+    clearInterval(refreshing);
+    refreshing = null;
+    const stop = deaf;
+    deaf = null;
+    (await stop)?.();
+  }
+
+  function refresh() {
+    if (!deaf) wake();
+    for (const conn of conns) {
+      if (now() - conn.heardAt > T.silence) hangUp(conn.socket);
+      else if (conn.player) sit(conn);
+    }
+    flush();
+  }
+
+  // --- One player -----------------------------------------------------------
+
+  // What somebody is doing. A game only counts as being played while its releases
+  // keep coming; the browser is only asked about the time between games.
+  function doing(conn) {
+    if (conn.trip) return now() - conn.flownAt < T.flying ? "playing" : "idle";
+    if (now() - conn.busyAt > T.idle) return "idle";
+    if (conn.resting) return "finished";
+    return conn.flown ? "active" : "joined";
+  }
+
+  // Yesterday's best doesn't count towards today.
+  function newDay(conn) {
+    const day = dayOf(now());
+    if (conn.day !== day) Object.assign(conn, { day, score: 0 });
+  }
+
+  function sit(conn, { state = doing(conn), fresh = false } = {}) {
+    newDay(conn);
+    const was = changes.get(conn.id);
+    changes.set(conn.id, {
+      id: conn.player.id,
+      conn: conn.id,
+      state,
+      run: conn.trip?.game.score ?? 0,
+      score: Math.max(conn.score, was?.score ?? 0),
+      lease: state === "disconnected" ? T.grace : T.lease,
+      fresh: fresh || Boolean(was?.fresh),
+    });
+    schedule();
+  }
+
+  async function issue(conn) {
+    const game = { id: randomBytes(12).toString("base64url"), seed: randomInt(2 ** 31), at: now() };
+    await store.openTrip(game);
+    conn.game = game;
+    return { id: game.id, seed: game.seed };
+  }
+
+  // The game a browser already has, if it may go on with it.
+  async function keep(conn, id) {
+    const game = typeof id === "string" && id.length < 40 ? await store.trip(id) : null;
+    if (!game || (game.player && game.player !== conn.player?.id)) return issue(conn);
+    conn.game = game;
+    return { id: game.id, seed: game.seed };
+  }
+
+  async function giveUp(conn, reason) {
+    const { id } = conn.game;
+    await store.drop(id);
+    conn.trip = null;
+    conn.send({ t: "void", game: id, reason, next: await issue(conn) });
+    sit(conn);
+  }
+
+  const hears = {
+    async hello(conn, { token, game }) {
+      if (conn.greeted) return;
+      conn.player = typeof token === "string" ? await store.find(hash(token)) : null;
+      const next = await keep(conn, game);
+      if (conn.player) news.push({ kind: "join", id: conn.player.id, name: conn.player.name });
+      if (conn.player) sit(conn, { fresh: true });
+      const [board] = await Promise.all([store.board(), flush()]);
+      const { v, boards, news: _, ...view } = seen;
+      conn.greeted = true;
+      conn.send({ t: "welcome", version: VERSION, demo, stale, me: conn.player, game: next, board, live: view });
+      tellRanks();
+    },
+
+    async join(conn, { name }) {
+      if (!conn.greeted) return;
+      const problem = nameTrouble(name);
+      if (problem) return conn.send({ t: "refused", problem });
+      const tidy = tidyName(name);
+      let token;
+      if (conn.player) {
+        if (conn.player.name !== tidy) {
+          if (await store.tooMany("rename", conn.player.id, L.renames, 600)) {
+            return conn.send({ t: "refused", problem: "That is a lot of names. Try again in ten minutes." });
+          }
+          const player = await store.rename(conn.player.id, tidy, nameId(tidy));
+          if (!player) return refuseTaken(conn, tidy);
+          conn.player = player;
+        }
+      } else {
+        if (await store.tooMany("join", conn.address, L.joins, 600)) {
+          return conn.send({ t: "refused", problem: "Too many new players from here. Try again in ten minutes." });
+        }
+        token = randomBytes(32).toString("base64url");
+        const player = await store.register({ id: randomBytes(9).toString("base64url"), token: hash(token), name: tidy, nameId: nameId(tidy) });
+        if (!player) return refuseTaken(conn, tidy);
+        conn.player = player;
+        news.push({ kind: "join", id: player.id, name: player.name });
+      }
+      conn.busyAt = now();
+      sit(conn, { fresh: true });
+      conn.send({ t: "joined", me: conn.player, token });
+    },
+
+    async start(conn, { game, wide, start }) {
+      if (!conn.player || conn.game?.id !== game) return;
+      if (conn.trip) return;
+      if (!isStart({ seed: conn.game.seed, wide, start })) return conn.strike();
+      const begun = await store.begin(game, conn.player.id, { wide, start });
+      if (!begun) return giveUp(conn, "That game was already used.");
+      conn.game = begun;
+      conn.trip = new Trip(begun);
+      conn.flownAt = conn.busyAt = now();
+      conn.resting = false;
+      sit(conn, { fresh: true });
+    },
+
+    // `releases` are the ones from number `from` on, and the player has flown
+    // `step` steps without letting go again.
+    async fly(conn, { game, from, releases, step }) {
+      const { trip } = conn;
+      if (!trip || conn.game.id !== game) return;
+      if (!whole(from, MOST_RELEASES) || !whole(step, HOUR) || !Array.isArray(releases)) return conn.strike();
+      const known = trip.releases.length;
+      if (from > known) return conn.send({ t: "again", game });
+      const more = releases.slice(known - from);
+      const same = releases.slice(0, known - from).every((n, i) => n === trip.releases[from + i]);
+      if (same && !more.length && step <= trip.now) return; // nothing new
+
+      let least = Math.max(trip.start, trip.now, (trip.releases.at(-1) ?? -1) + 1);
+      const inOrder = more.every((n) => {
+        const good = whole(n, step) && n >= least;
+        least = n + 1;
+        return good;
+      });
+      if (!same || !inOrder || known + more.length > MOST_RELEASES) return giveUp(conn, "That trip could not be checked.");
+      // Nobody can have flown for longer than the game has existed.
+      if (step > ((now() - conn.game.at) / 1000) * STEPS * 1.02 + 3 * STEPS) {
+        return giveUp(conn, "That trip was faster than the comet can fly.");
+      }
+
+      const before = trip.game.score;
+      trip.releases.push(...more);
+      if (!trip.fly(step)) return giveUp(conn, "That trip could not be checked.");
+      if (more.length) conn.flownAt = conn.busyAt = now();
+      const { score } = trip.game;
+      if (score > before) {
+        newDay(conn);
+        conn.score = Math.max(conn.score, score);
+        const mark = Math.floor(score / MILESTONE);
+        if (mark > conn.marks) {
+          conn.marks = mark;
+          news.push({ kind: "mark", id: conn.player.id, name: conn.player.name, score: mark * MILESTONE });
+        }
+      }
+      if (trip.result) return finish(conn, trip);
+      if (score > before || more.length) sit(conn);
+    },
+
+    async beat(conn, { doing: where, still }) {
+      if (Number.isFinite(still) && still >= 0) conn.busyAt = Math.max(conn.busyAt, now() - still);
+      conn.resting = where === "over";
+      conn.send({ t: "beat" });
+    },
+
+    async forget(conn) {
+      if (!conn.player) return;
+      const { id } = conn.player;
+      conn.player = conn.trip = null;
+      conn.score = conn.marks = 0;
+      changes.delete(conn.id);
+      await store.forget(id);
+      for (const other of conns) if (other.player?.id === id) other.socket.close(4001, "Forgotten");
+      conn.send({ t: "forgotten", next: await issue(conn) });
+      flush();
+    },
+  };
+
+  async function refuseTaken(conn, name) {
+    const other = await freeName(name, store);
+    conn.send({ t: "refused", problem: `Somebody else is ${name}.${other ? ` ${other} is free.` : " Pick another."}`, other });
+  }
+
+  async function finish(conn, trip) {
+    const { id } = conn.game;
+    conn.trip = null;
+    conn.flown = conn.resting = true;
+    sit(conn);
+    await flush(); // so that today's place is right
+    const me = await store.finish(id, conn.player.id, trip.result);
+    if (me) conn.player = me;
+    conn.send({ t: "over", game: id, score: trip.result.score, me: me ?? conn.player, next: await issue(conn) });
+    flush();
+  }
+
+  // --- One connection -------------------------------------------------------
+
+  // `keepAlive` is given the last of the work, for places that stop a server as soon
+  // as nobody is connected.
+  function accept(socket, { address = "", keepAlive = () => {} } = {}) {
+    const conn = {
+      id: randomBytes(6).toString("base64url"),
+      socket,
+      address: "", // a hash, and only while it's needed to count
+      greeted: false,
+      player: null,
+      game: null, // the seed they were given
+      trip: null, // the game being flown
+      day: "",
+      score: 0, // the best on this connection today
+      marks: 0,
+      flown: false,
+      resting: false,
+      busyAt: now(),
+      flownAt: 0,
+      heardAt: now(),
+      strikes: 0,
+      tokens: L.burst,
+      filledAt: now(),
+      write(text) {
+        if (socket.readyState !== 1) return;
+        if (socket.bufferedAmount > 1e6) return hangUp(socket);
+        socket.send(text);
+      },
+      send: (message) => conn.write(JSON.stringify(message)),
+      strike() {
+        if (++conn.strikes >= 5) bar(1008, "That made no sense");
+      },
+    };
+    conns.add(conn);
+
+    // Turns somebody away. Whatever else they sent is not read.
+    let barred = false;
+    function bar(code, reason) {
+      barred = true;
+      socket.close(code, reason);
+    }
+
+    // One message at a time, in the order they came.
+    let queued = 0;
+    let work = Promise.all([wake(), store.salt().then((salt) => (conn.address = hash(salt + address).slice(0, 24)))])
+      .then(async () => {
+        if (await store.tooMany("visit", conn.address, L.visits, 60)) bar(1013, "Too many visits");
+      })
+      .catch(failed);
+
+    function failed(error) {
+      log("Orrery live:", error);
+      bar(1011, "The live game can't be reached");
+    }
+
+    socket.on("message", (data, binary) => {
+      if (barred) return;
+      conn.heardAt = now();
+      const rested = (conn.heardAt - conn.filledAt) / 1000;
+      conn.filledAt = conn.heardAt;
+      conn.tokens = Math.min(L.burst, conn.tokens + rested * L.each) - 1;
+      if (conn.tokens < 0 || queued > L.burst) return bar(1008, "Too many messages");
+      let message;
+      try {
+        message = binary ? null : JSON.parse(data);
+      } catch {}
+      const hear = typeof message?.t === "string" && Object.hasOwn(hears, message.t) && hears[message.t];
+      if (!hear) return conn.strike();
+      queued++;
+      work = work
+        .then(() => !barred && hear(conn, message))
+        .catch(failed)
+        .finally(() => queued--);
+    });
+
+    const turn = T.turn && setTimeout(() => conn.send({ t: "turn" }), T.turn);
+
+    let gone = false;
+    const leave = () => {
+      if (gone) return;
+      gone = true;
+      clearTimeout(turn);
+      keepAlive(
+        work
+          .then(async () => {
+            conns.delete(conn);
+            if (conn.player) {
+              sit(conn, { state: "disconnected" });
+              await flush();
+            }
+            if (!conns.size) await rest();
+          })
+          .catch((error) => log("Orrery live, leaving:", error)),
+      );
+    };
+    socket.on("close", leave);
+    socket.on("error", leave);
+  }
+
+  return {
+    accept,
+    get size() {
+      return conns.size;
+    },
+    async close() {
+      for (const conn of conns) conn.socket.close(1012, "Restarting");
+      for (let i = 0; conns.size && i < 40; i++) await new Promise((done) => setTimeout(done, 25));
+      for (const conn of conns) hangUp(conn.socket);
+      await flushing;
+      clearTimeout(waiting);
+      clearTimeout(ranking);
+      await rest();
+    },
+  };
+}
