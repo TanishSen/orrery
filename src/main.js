@@ -130,7 +130,8 @@ async function start() {
 }
 
 function begin() {
-  if (mode === "title") {
+  // The seed can arrive while they press play. Only a game with that seed counts.
+  if (mode === "title" && (!live.ticket || live.ticket.seed === run.seed)) {
     takeOver(game);
     run.start = steps;
     view.clearRoute();
@@ -184,7 +185,9 @@ function tellPlace() {
   if (!game.score) text = "";
   else if (verdict?.me) {
     const { rank, rankToday } = verdict.me;
-    text = `You are ${place(rankToday)} today and ${place(rank)} of all time.`;
+    // A new day may have begun since they landed, and nobody has a place in it yet.
+    const places = [rankToday && `${place(rankToday)} today`, rank && `${place(rank)} of all time`].filter(Boolean);
+    text = places.length ? `You are ${places.join(" and ")}.` : "";
   } else if (verdict) text = `${verdict.reason ?? "That trip could not be checked."} It stays on this device.`;
   else if (!live.follows(run)) text = `${name} is number ${here} on this device.`;
   else if (live.status !== "live" && live.status !== "demo") text = "This trip will count when you are connected again.";
@@ -213,12 +216,14 @@ live.on("ticket", ({ seed }) => {
   veil();
   lift();
 });
-live.on("forgotten", () => {
+live.on("forgotten", forgetHere);
+
+function forgetHere() {
   best = 0;
   store.set("best", 0);
   board.clear();
   rename("");
-});
+}
 
 function judge(answer) {
   if (answer.run !== run) return;
@@ -342,19 +347,19 @@ $("name").addEventListener("input", () => complain(""));
 $("again").addEventListener("click", start);
 $("home").addEventListener("click", home);
 $("top").addEventListener("click", () => $("players").showModal());
-$("about").addEventListener("click", () => $("privacy").showModal());
+$("about").addEventListener("click", () => {
+  $("forget-later").hidden = true;
+  $("privacy").showModal();
+});
 for (const dialog of document.querySelectorAll("dialog")) {
   // A dialog fills the screen, so a tap that misses what it says closes it.
   dialog.addEventListener("click", (event) => event.target.closest("[data-board], .prose") || dialog.close());
 }
 $("forget").addEventListener("click", () => {
-  live.forget();
-  if (!live.me) {
-    best = 0;
-    store.set("best", 0);
-    board.clear();
-    rename("");
-  }
+  const done = live.forget();
+  forgetHere();
+  $("forget-later").hidden = done;
+  if (!done) return;
   $("privacy").close();
   $("say").textContent = "You have been forgotten.";
 });

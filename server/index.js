@@ -33,12 +33,15 @@ const HEADERS = {
   "x-content-type-options": "nosniff",
 };
 
+// What was asked for, or nothing if it makes no sense.
+const pathOf = ({ url }) => (URL.canParse(url, "http://localhost") ? new URL(url, "http://localhost").pathname : "");
+
 export async function startServer({ port = 4173, host = "127.0.0.1", store, demo = false, origins = [], trustProxy = false, ...options } = {}) {
   store ??= createMemoryStore({ now: options.now });
   const live = createLive({ store, demo, ...options });
 
   const server = createServer(async (request, response) => {
-    const { pathname } = new URL(request.url, "http://localhost");
+    const pathname = pathOf(request);
     try {
       if (pathname === "/") {
         const page = await readFile(join(ROOT, "index.html"), "utf8");
@@ -58,10 +61,12 @@ export async function startServer({ port = 4173, host = "127.0.0.1", store, demo
   server.on("upgrade", (request, socket, head) => {
     const { origin, host: asked } = request.headers;
     const welcome = !origin || (URL.canParse(origin) && new URL(origin).host === asked) || origins.includes(origin);
-    if (new URL(request.url, "http://localhost").pathname !== "/live" || !welcome) {
+    if (pathOf(request) !== "/live" || !welcome) {
+      socket.on("error", () => {}); // they may be gone before they hear
       return socket.end(`HTTP/1.1 ${welcome ? "404 Not Found" : "403 Forbidden"}\r\nconnection: close\r\n\r\n`);
     }
-    const passed = trustProxy && request.headers["x-forwarded-for"]?.split(",")[0].trim();
+    // The proxy adds who it heard from at the end. What is before that, anybody can write.
+    const passed = trustProxy && request.headers["x-forwarded-for"]?.split(",").at(-1).trim();
     sockets.handleUpgrade(request, socket, head, (ws) => live.accept(ws, { address: passed || request.socket.remoteAddress }));
   });
 
