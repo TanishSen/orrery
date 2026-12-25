@@ -20,7 +20,7 @@
 
 :root {
   --ink: #031624;
-  --prussian: #083049;
+  --sky: #083049;
   --ivory: #f4eedd;
   --mist: #b9d0dc;
   --brass: #e9bc68;
@@ -43,7 +43,7 @@ body {
 }
 
 body {
-  background: var(--prussian);
+  background: var(--sky);
   color: var(--ivory);
   font: 400 18px/1.5 Jost, system-ui, sans-serif;
   -webkit-tap-highlight-color: transparent;
@@ -63,7 +63,7 @@ canvas {
 #veil {
   position: fixed;
   inset: 0;
-  background: var(--prussian);
+  background: var(--sky);
   opacity: 0;
   pointer-events: none;
 }

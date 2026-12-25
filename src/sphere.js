@@ -84,8 +84,8 @@ export class Sphere {
     if (this.ready) this.pixels = this.row = this.col = this.lit = this.shine = this.rim = this.image = null;
   }
 
-  // `spin` is in whole turns.
-  draw(spin) {
+  // `spin` is in whole turns. `rim` is the light of the sky behind.
+  draw(spin, [red, green, blue]) {
     const map = maps.get(this.stone);
     if (!map || !this.image) return false;
     const { pixels, row, col, lit, shine, rim, used } = this;
@@ -101,10 +101,10 @@ export class Sphere {
       const s = shine[i];
       const e = rim[i];
       const o = pixels[i];
-      // Warm light from the upper left, with a little blue from the sky behind.
-      out[o] = (map[a] + (map[b] - map[a]) * part) * (l * 1.06 + 0.07) + s + e * 0.45;
-      out[o + 1] = (map[a + 1] + (map[b + 1] - map[a + 1]) * part) * (l + 0.11) + s * 0.96 + e * 0.8;
-      out[o + 2] = (map[a + 2] + (map[b + 2] - map[a + 2]) * part) * (l * 0.93 + 0.18) + s * 0.86 + e;
+      // Warm light from the upper left, with a little color from the sky behind.
+      out[o] = (map[a] + (map[b] - map[a]) * part) * (l * 1.06 + 0.07) + s + e * red;
+      out[o + 1] = (map[a + 1] + (map[b + 1] - map[a + 1]) * part) * (l + 0.11) + s * 0.96 + e * green;
+      out[o + 2] = (map[a + 2] + (map[b + 2] - map[a + 2]) * part) * (l * 0.93 + 0.18) + s * 0.86 + e * blue;
     }
     this.ctx.putImageData(this.image, 0, 0);
     this.ready = true;

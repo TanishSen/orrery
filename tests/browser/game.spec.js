@@ -139,6 +139,34 @@ test("the run it writes down can be flown again elsewhere", async ({ page }) => 
   expect(replay(run)?.score).toBe(score);
 });
 
+test("the sky changes with the score, brings new planets, and is blue again for the next trip", async ({ page }) => {
+  const sky = () =>
+    page.evaluate(() => {
+      const { view } = globalThis.orrery;
+      return { sky: view.sky, up: view.dawn === 1, stones: view.dress.map((d) => d.stone), painted: Object.keys(view.painted) };
+    });
+  const chrome = () => page.locator('meta[name="theme-color"]').getAttribute("content");
+  await page.goto("/");
+  await play(page);
+  await playTo(page, 1);
+  expect(await sky()).toMatchObject({ sky: 0, up: true });
+  const blue = await chrome();
+
+  await page.evaluate(() => (globalThis.orrery.game.score = 7)); // nearly there
+  await playTo(page, 10);
+  await expect.poll(async () => (await sky()).sky).toBe(1);
+  await loseComet(page);
+  await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();
+  // The sky they reached stays up while they look at their figure.
+  await expect.poll(sky).toMatchObject({ sky: 1, up: true, painted: ["1"] });
+  expect((await sky()).stones).toEqual(expect.arrayContaining([9, 10])); // agate and larimar
+  expect(await chrome()).not.toBe(blue);
+
+  await page.getByRole("button", { name: "Fly again" }).click();
+  await expect.poll(sky).toMatchObject({ sky: 0, up: true, painted: ["0"] });
+  expect(await chrome()).toBe(blue);
+});
+
 test("the sky is never stretched, even when the window gives the wrong height", async ({ page }) => {
   // As Safari does on a phone, when its toolbar changes after the page has loaded.
   await page.addInitScript(() => Object.defineProperty(window, "innerHeight", { get: () => 900 }));
