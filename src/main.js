@@ -7,6 +7,7 @@ import { createPanel, place } from "./panel.js";
 import { reading } from "./reading.js";
 import { headingOf, replay } from "./replay.js";
 import { createSound } from "./sound.js";
+import { SKIES } from "./skies.js";
 import { loadStones } from "./sphere.js";
 import { View } from "./view.js";
 
@@ -316,10 +317,21 @@ function frame(now) {
     // Watch the comet go for a moment before the score comes up.
     if (mode === "play" && view.lostFor > 0.7) end();
     view.draw(game, mode, dt);
+    if (view.sky !== around) paintAround(view.sky);
     panel.follow(view.onScreen(game.comet));
     if (mode === "over" && view.landed() > landed) sound.landed(landed++);
   }
   requestAnimationFrame(frame);
+}
+
+// The small words, and what a phone shows around the page, follow the sky.
+let around = 0;
+function paintAround(sky) {
+  around = sky;
+  const { light, line } = SKIES[sky];
+  document.querySelector('meta[name="theme-color"]').content = light[1];
+  page.style.setProperty("--sky", light[1]);
+  page.style.setProperty("--mist", sky ? `rgb(${line})` : "");
 }
 
 // The touch that wakes the panel does nothing else, unless a trip is going on.

@@ -15,6 +15,8 @@ Orrery is a one-tap game about a comet and the planets that catch it. It is name
 
 Rings shrink, the comet speeds up, and after a while the planets start to move.
 
+The sky changes as you score. It is blue at first, violet from 10, purple from 15, red from 20, pink from 25 and dark from 40. Each new sky brings two new kinds of planet.
+
 When you miss, the planets you reached or leapt past leave the chart and make a figure. There are 16 of them, from the Spark to the Orrery, and which one you get depends on how far you went. A line beside it says something about how you flew, taken from the trip itself.
 
 Pick a name on the title screen and you are in. A small panel of glass at the top shows who is playing right now and the five best players of the day, and it moves as they fly. The board on the title screen keeps the ten best of all time.
@@ -26,7 +28,8 @@ It is plain JavaScript on a canvas, with no framework and no build step.
 | File | What it does |
 |---|---|
 | [`src/engine.js`](src/engine.js) | The rules. It runs at a fixed 120 steps a second and never touches the page, so the same seed always gives the same game. |
-| [`src/stones.js`](src/stones.js) | Makes nine polished stones, such as malachite and lapis lazuli, out of layered noise. No planet is an image file. |
+| [`src/stones.js`](src/stones.js) | Makes 19 polished stones, such as malachite, agate and opal, out of layered noise. No planet is an image file. |
+| [`src/skies.js`](src/skies.js) | The six skies, the score each one begins at, and the stones that belong to it. |
 | [`src/sphere.js`](src/sphere.js) | Wraps a stone round a sphere, lights it and turns it, one pixel at a time. |
 | [`src/view.js`](src/view.js) | Draws the chart and moves the camera. |
 | [`src/figures.js`](src/figures.js) | Knows where each planet goes at the end, for any number of planets. |

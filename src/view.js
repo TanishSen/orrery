@@ -2,13 +2,13 @@
 
 import { TURNS, aim } from "./engine.js";
 import { along, figure, measure } from "./figures.js";
+import { SKIES, skyAt } from "./skies.js";
 import { Sphere } from "./sphere.js";
 import { STONES } from "./stones.js";
 
 const TAU = Math.PI * 2;
 const TICKS = 72;
 const TRAIL = 0.62; // seconds of light behind the comet
-const line = (alpha) => `rgba(176, 208, 224, ${alpha})`;
 const brass = (alpha) => `rgba(233, 188, 104, ${alpha})`;
 
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
@@ -22,6 +22,8 @@ const HOLD = 0.9;
 const GLIDE = 1.15;
 const STAGGER = 0.045;
 const DRAW = 1.3;
+
+const DAWN = 2.6; // seconds a new sky takes to come up
 
 export class View {
   constructor(canvas) {
@@ -46,6 +48,22 @@ export class View {
     this.notes = [];
     this.lostFor = 0;
     this.figure = null;
+    this.sky = this.lastSky = 0;
+    this.dawn = 1; // how far the sky has come up over the last one
+    this.painted = this.painted?.slice(0, 1) ?? []; // the skies in use, only the first one now
+    this.mixInk();
+  }
+
+  // The ink of the chart takes a little of its color from the sky.
+  mixInk() {
+    const [from, to] = [SKIES[this.lastSky], SKIES[this.sky]];
+    const blend = (key) => to[key].map((v, i) => mix(from[key][i], v, this.dawn));
+    this.ink = blend("line").map(Math.round).join(", ");
+    this.rim = blend("rim");
+  }
+
+  line(alpha) {
+    return `rgba(${this.ink}, ${alpha})`;
   }
 
   // The trip is over: turn its planets into a figure, the ones it leapt past too.
@@ -99,21 +117,29 @@ export class View {
     this.scale = this.wide
       ? clamp(Math.min(this.width / 700, this.height / 520), 0.5, 1.6)
       : clamp(Math.min(this.width / 450, this.height / 640), 0.5, 1.6);
-    this.sky = makeSky(this.canvas.width, this.canvas.height);
+    this.painted = []; // the size has changed, so paint again
     for (const d of this.dress) d.sphere = null;
     this.camera = null;
   }
 
-  // Each planet gets a stone, never the same as the two before it.
+  // Each planet gets a stone, never the same as the two before it. The first ones
+  // under a new sky are the stones that came with it.
+  pickStone(game, n) {
+    const score = game.demo ? 0 : game.score + Math.max(0, n - game.at);
+    const { fresh, stones } = SKIES[skyAt(score)];
+    const unseen = fresh.find((i) => !this.dress.some((d) => d.stone === i));
+    if (unseen !== undefined) return unseen;
+    const recent = this.dress.slice(-2).map((d) => d.stone);
+    const choice = [...fresh, ...stones].filter((i) => !recent.includes(i));
+    return choice[Math.floor(game.planets[n].look * choice.length)];
+  }
+
   dressPlanets(game) {
     while (this.dress.length < game.planets.length) {
       const p = game.planets[this.dress.length];
-      const recent = this.dress.slice(-2).map((d) => d.stone);
-      const choice = STONES.map((_, i) => i).filter((i) => !recent.includes(i));
-      const stone = choice[Math.floor(p.look * choice.length)];
       const extra = (p.look * 97) % 1;
       this.dress.push({
-        stone,
+        stone: this.pickStone(game, this.dress.length),
         sphere: null,
         alpha: this.dress.length < 2 ? 1 : 0,
         pulse: 1,
@@ -324,7 +350,7 @@ export class View {
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
-    ctx.drawImage(this.sky, 0, 0);
+    this.drawSky(game.demo ? 0 : skyAt(game.score), dt);
     this.drawStars();
 
     ctx.setTransform(dpr * s, 0, 0, dpr * s, -this.left * dpr * s, -this.top * dpr * s);
@@ -345,6 +371,24 @@ export class View {
     return x > -pad && y > -pad && x < this.width + pad && y < this.height + pad;
   }
 
+  // A new sky comes up slowly over the last one.
+  drawSky(goal, dt) {
+    const { ctx, canvas, painted } = this;
+    if (this.dawn === 1 && goal !== this.sky) {
+      [this.lastSky, this.sky, this.dawn] = [this.sky, goal, 0];
+    }
+    const paint = (i) => ctx.drawImage((painted[i] ??= makeSky(canvas.width, canvas.height, SKIES[i].light)), 0, 0);
+    if (this.dawn < 1) {
+      this.dawn = Math.min(1, this.dawn + dt / DAWN);
+      this.mixInk();
+      paint(this.lastSky);
+      ctx.globalAlpha = this.dawn;
+      if (this.dawn === 1) delete painted[this.lastSky]; // each one is as big as the screen
+    }
+    paint(this.sky);
+    ctx.globalAlpha = 1;
+  }
+
   drawStars() {
     const { ctx, dpr, width, height } = this;
     const across = 900;
@@ -353,7 +397,7 @@ export class View {
       const x = mod(star.x - this.left * star.depth, across);
       const y = mod(star.y - this.top * star.depth, across);
       const blink = this.still ? 1 : 0.72 + 0.28 * Math.sin(this.time * star.rate + star.x);
-      ctx.fillStyle = line(star.alpha * blink);
+      ctx.fillStyle = this.line(star.alpha * blink);
       for (let px = x; px < width + 6; px += across) {
         for (let py = y; py < height + 6; py += across) {
           if (star.points) drawSpark(ctx, px, py, star.size * (0.85 + 0.15 * blink));
@@ -376,7 +420,7 @@ export class View {
       const alpha = near * fade * (i < game.at ? 0.5 : 1);
       if (alpha < 0.02) continue;
       const gap = Math.hypot(q.homeX - p.homeX, q.homeY - p.homeY);
-      ctx.strokeStyle = line(0.13 * alpha);
+      ctx.strokeStyle = this.line(0.13 * alpha);
       ctx.lineWidth = 1 / s;
       circle(ctx, p.homeX, p.homeY, gap);
       ctx.lineWidth = 9;
@@ -385,7 +429,7 @@ export class View {
       circle(ctx, p.homeX, p.homeY, gap + 6);
       ctx.setLineDash([]);
       ctx.lineWidth = 1 / s;
-      ctx.strokeStyle = line(0.2 * alpha);
+      ctx.strokeStyle = this.line(0.2 * alpha);
       ctx.beginPath();
       ctx.moveTo(p.homeX, p.homeY);
       ctx.lineTo(q.homeX, q.homeY);
@@ -456,7 +500,7 @@ export class View {
     }
     if (!this.still) d.spin += d.rate * dt;
     const turning = arrived ? d.small && (this.frames + i) % 2 : Math.abs(ahead) <= 2;
-    if (!d.sphere.ready || (turning && !this.still)) d.sphere.draw(d.spin);
+    if (!d.sphere.ready || (turning && !this.still)) d.sphere.draw(d.spin, this.rim);
 
     if (d.band) this.drawBand(p, d, true);
     if (d.moon) this.drawMoon(p, d, true);
@@ -466,7 +510,7 @@ export class View {
     if (d.moon) this.drawMoon(p, d, false);
 
     if (mode !== "over" && ahead >= 0 && s > 0.45) {
-      ctx.fillStyle = line(ahead === 0 ? 0.6 : 0.85);
+      ctx.fillStyle = this.line(ahead === 0 ? 0.6 : 0.85);
       ctx.font = `italic 500 ${21 / Math.max(1, s * 0.85)}px Cormorant, serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -479,7 +523,7 @@ export class View {
     const { ctx, s } = this;
     const past = ahead < 0 || mode === "over";
     if (!past) {
-      ctx.fillStyle = line(0.045);
+      ctx.fillStyle = this.line(0.045);
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.ring, 0, TAU);
       ctx.fill();
@@ -491,12 +535,12 @@ export class View {
       const { x, y } = this.figure.comet;
       shine = 0.55 + 0.45 * Math.exp(-((Math.hypot(p.x - x, p.y - y) / (p.ring * 1.3)) ** 2));
     }
-    ctx.strokeStyle = past ? brass(shine) : line(0.62);
+    ctx.strokeStyle = past ? brass(shine) : this.line(0.62);
     circle(ctx, p.x, p.y, p.ring);
     if (past) return;
     const spin = this.still ? 0 : this.time * 0.09 * (i % 2 ? 1 : -1);
     ctx.lineWidth = 1 / s;
-    ctx.strokeStyle = line(0.42);
+    ctx.strokeStyle = this.line(0.42);
     ctx.beginPath();
     for (let k = 0; k < TICKS; k++) {
       const a = (k / TICKS) * TAU + spin;
@@ -534,7 +578,7 @@ export class View {
 
   drawRail(p) {
     const { ctx, s } = this;
-    ctx.strokeStyle = line(0.35);
+    ctx.strokeStyle = this.line(0.35);
     ctx.lineWidth = 1 / s;
     const reach = p.sway + p.ring;
     ctx.beginPath();
@@ -583,7 +627,7 @@ export class View {
     const good = aim(game) < 1.05;
     const next = game.planets[game.at + 1];
     const reach = good ? Math.hypot(next.x - x, next.y - y) - next.ring * 0.9 : 96;
-    ctx.strokeStyle = good ? brass(1) : line(0.5);
+    ctx.strokeStyle = good ? brass(1) : this.line(0.5);
     ctx.lineWidth = (good ? 2.4 : 1.6) / s;
     ctx.lineCap = "round";
     ctx.setLineDash([0.1, 9]);
@@ -708,21 +752,27 @@ function makeGlow() {
   return canvas;
 }
 
-// Prussian blue, lighter where the light comes from, with a fine grain so the
-// gradient never shows steps.
-function makeSky(width, height) {
+// Lighter where the light comes from, with a fine grain so the gradient never shows
+// steps.
+function makeSky(width, height, colors) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   const reach = Math.hypot(width, height);
   const light = ctx.createRadialGradient(width * 0.42, height * 0.34, 0, width * 0.42, height * 0.34, reach * 0.72);
-  light.addColorStop(0, "#0d4163");
-  light.addColorStop(0.45, "#083049");
-  light.addColorStop(1, "#031624");
+  light.addColorStop(0, colors[0]);
+  light.addColorStop(0.45, colors[1]);
+  light.addColorStop(1, colors[2]);
   ctx.fillStyle = light;
   ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = ctx.createPattern((grain ??= makeGrain()), "repeat");
+  ctx.fillRect(0, 0, width, height);
+  return canvas;
+}
 
+let grain;
+function makeGrain() {
   const grain = document.createElement("canvas");
   grain.width = grain.height = 192;
   const g = grain.getContext("2d");
@@ -733,7 +783,5 @@ function makeSky(width, height) {
     image.data[i + 3] = 11;
   }
   g.putImageData(image, 0, 0);
-  ctx.fillStyle = ctx.createPattern(grain, "repeat");
-  ctx.fillRect(0, 0, width, height);
-  return canvas;
+  return grain;
 }
