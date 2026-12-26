@@ -43,6 +43,29 @@ export async function play(page, name) {
   await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
 }
 
+// Lets a long trip pass quickly. While `globalThis.hurry` is on, the page's frames come
+// one after another without being drawn, and each still moves the game on by a sixtieth.
+export const hurry = (page) =>
+  page.addInitScript(() => {
+    const real = globalThis.requestAnimationFrame.bind(globalThis);
+    const waiting = [];
+    const { port1, port2 } = new MessageChannel();
+    let ahead = 0; // how far the page's time has run past the clock
+    port1.onmessage = () => {
+      ahead += 1000 / 60;
+      const now = performance.now() + ahead;
+      const { view } = globalThis.orrery;
+      view.draw = () => {};
+      for (const act of waiting.splice(0)) act(now);
+      delete view.draw;
+    };
+    globalThis.requestAnimationFrame = (act) => {
+      if (!globalThis.hurry) return real((now) => act(now + ahead));
+      if (waiting.push(act) === 1) port2.postMessage(0);
+      return 0;
+    };
+  });
+
 // Plays with the real space key until `score`, by watching where the comet aims.
 export const playTo = (page, score) =>
   page.evaluate(async (score) => {

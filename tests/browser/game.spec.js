@@ -1,5 +1,5 @@
 import { replay } from "../../src/replay.js";
-import { expect, loseComet, nameField, play, playTo, test } from "./players.js";
+import { expect, hurry, loseComet, nameField, play, playTo, test } from "./players.js";
 
 test("the demo keeps flying behind the title", async ({ page }) => {
   await page.goto("/");
@@ -127,6 +127,72 @@ test("the planets make a figure at the end, and the comet runs round it", async 
   await expect(page.locator("#reading")).not.toBeEmpty();
 });
 
+test("the longest trips make the Galaxy, out of their last 60 planets", async ({ page }) => {
+  await hurry(page);
+  await page.goto("/");
+  await play(page);
+  await page.evaluate(() => (globalThis.hurry = true));
+  await playTo(page, 63);
+  await page.evaluate(() => (globalThis.hurry = false));
+  await loseComet(page);
+  await expect(page.locator("#say")).toContainText("Your planets made the Galaxy.");
+  await page.waitForFunction(() => globalThis.orrery.view.figure?.run > 0.05);
+  const { first, last, places } = await page.evaluate(() => {
+    const { game, view } = globalThis.orrery;
+    const { first, points } = view.figure;
+    const places = points.map((_, k) => view.spot(game, first + k)).map(({ x, y, there }) => ({ x, y, there }));
+    return { first, last: game.at, places };
+  });
+  expect(places).toHaveLength(60);
+  expect(first).toBe(last - 59);
+  expect(places.every(({ there }) => there === 1)).toBe(true);
+});
+
+const feel = (page) => page.addInitScript(() => {
+  globalThis.felt = [];
+  Object.defineProperty(navigator, "vibrate", { configurable: true, value: (pattern) => felt.push(pattern) });
+});
+
+test.describe("on a phone that can vibrate", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 } });
+
+  test("every planet that catches the comet is felt, unless they turn it off", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "only Chrome can pretend to be a phone here");
+    await feel(page);
+    await page.goto("/");
+    // The demo behind the title is not theirs to feel.
+    await page.waitForFunction(() => globalThis.orrery.game.at > 0);
+    expect(await page.evaluate(() => felt)).toEqual([]);
+
+    await play(page);
+    // The comet can still be on its way to its first planet, which is felt but not counted.
+    await page.waitForFunction(() => globalThis.orrery.game.phase === "orbit");
+    const count = () => page.evaluate(() => [felt.length, globalThis.orrery.game.catches]);
+    const [early, before] = await count();
+    await playTo(page, 3);
+    const [times, catches] = await count();
+    expect(times - early).toBe(catches - before);
+    await loseComet(page);
+    expect(await page.evaluate(() => felt.length)).toBe(times);
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Vibration on" }).click();
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Vibration off" })).toBeVisible();
+    await play(page);
+    await playTo(page, 2);
+    expect(await page.evaluate(() => felt)).toEqual([]);
+  });
+});
+
+test("a computer has no switch for vibration", async ({ page, isMobile }) => {
+  test.skip(isMobile, "this is about computers");
+  await feel(page);
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Privacy" })).toBeVisible();
+  await expect(page.locator("#buzz")).toBeHidden();
+});
+
 // The page runs in Chrome or Safari and the check runs in Node, as it does on the
 // scoreboard's server.
 test("the run it writes down can be flown again elsewhere", async ({ page }) => {
@@ -201,7 +267,7 @@ test("nothing on the home screen covers anything else", async ({ page, server })
     await expect(page.locator("#leader")).toHaveText(`${LONG} 118`);
     await expect(page.locator("#live-word")).toHaveText("Live");
     await page.evaluate(() => document.fonts.ready);
-    const ids = ["#live", "#top", "#sound", "#board", "footer a:first-child", "footer a:nth-child(2)", "footer button", "h1", ".title > p:not(.small)", ".title > .small", "#entry"];
+    const ids = ["#live", "#top", "#sound", "#board", "footer a:first-child", "footer a:nth-child(2)", "#about", "#buzz", "h1", ".title > p:not(.small)", ".title > .small", "#entry"];
     expect.soft(await clashes(page, ids), `${width}x${height}`).toEqual([]);
   }
 });

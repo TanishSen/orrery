@@ -87,8 +87,11 @@ test("a made-up run is turned away", () => {
   assert.equal(replay(null), null);
 });
 
+// Room enough that no two planets touch, in figures of any size.
+const least = (n) => (n > 34 ? 0.165 : 0.21);
+
 test("every number of planets has a figure with a place for each", () => {
-  for (let n = 1; n <= 40; n++) {
+  for (let n = 1; n <= MOST + 5; n++) {
     const { name, points, strokes, trace, orbits } = figure(n);
     assert.ok(name);
     assert.equal(points.length, Math.min(n, MOST), name);
@@ -99,7 +102,7 @@ test("every number of planets has a figure with a place for each", () => {
     for (let i = 0; i < points.length; i++) {
       for (let j = 0; j < i; j++) {
         const gap = Math.hypot(points[i][0] - points[j][0], points[i][1] - points[j][1]);
-        assert.ok(gap > 0.24, `${name} with ${n}: ${i} and ${j} are ${gap.toFixed(2)} apart`);
+        assert.ok(gap > least(n), `${name} with ${n}: ${i} and ${j} are ${gap.toFixed(2)} apart`);
       }
     }
   }
@@ -107,7 +110,10 @@ test("every number of planets has a figure with a place for each", () => {
 
 test("the next figure is always further on, until the last", () => {
   assert.deepEqual(nextFigure(7), { name: "Fish", more: 1 });
-  assert.deepEqual(nextFigure(13), { name: "Flower", more: 3 });
+  assert.deepEqual(nextFigure(13), { name: "Key", more: 1 });
+  assert.deepEqual(nextFigure(25), { name: "Sun", more: 5 });
+  const names = new Set(Array.from({ length: MOST }, (_, i) => figure(i + 1).name));
+  assert.equal(names.size, 29);
   assert.equal(nextFigure(MOST), null);
 });
 

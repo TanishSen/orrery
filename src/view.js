@@ -1,7 +1,7 @@
 // Draws the chart: an engraved sky, stone planets on graduated rings, one comet.
 
 import { TURNS, aim } from "./engine.js";
-import { along, figure, measure } from "./figures.js";
+import { MOST, along, figure, measure } from "./figures.js";
 import { SKIES, skyAt } from "./skies.js";
 import { Sphere } from "./sphere.js";
 import { STONES } from "./stones.js";
@@ -122,8 +122,8 @@ export class View {
     this.camera = null;
   }
 
-  // Each planet gets a stone, never the same as the two before it. The first ones
-  // under a new sky are the stones that came with it.
+  // Each planet gets a stone, never the same as the two before it. Soon after
+  // the sky changes, the stones that came with it appear.
   pickStone(game, n) {
     const score = game.demo ? 0 : game.score + Math.max(0, n - game.at);
     const { fresh, stones } = SKIES[skyAt(score)];
@@ -195,6 +195,7 @@ export class View {
     let s;
     if (mode === "over") {
       let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+      // Only the end of a long trip, so that the place where it was lost can be seen.
       const first = Math.min(game.at, Math.max(game.from, game.at - 24));
       for (const p of game.planets.slice(first, game.at + 1)) {
         const r = p.ring + 40;
@@ -250,7 +251,7 @@ export class View {
     for (let i = 0; i < 4; i++) {
       const edge = 3 * radius;
       half = Math.min((box.w * 0.86 - edge) / width, (box.h * 0.94 - caption - edge) / height, 300);
-      radius = clamp(f.gap * half * 0.27, 5, 38);
+      radius = clamp(f.gap * half * 0.27, 3.5, 38);
     }
     f.x = x;
     f.half = half / s;
@@ -276,6 +277,7 @@ export class View {
       const a = Math.atan2(v, u) + (this.still ? 0 : rate * Math.max(0, f.t - f.settled));
       if (radius) [u, v] = [Math.cos(a) * radius, Math.sin(a) * radius];
     }
+    [u, v] = this.turned([u, v]);
     // Once there, each planet floats a little, so the figure is never quite still.
     const float = this.still ? 0 : f.half * 0.008 * t;
     return {
@@ -287,6 +289,15 @@ export class View {
       sway: 0,
       there: t,
     };
+  }
+
+  // Where a place in the figure is, once the figure has turned.
+  turned([u, v]) {
+    const f = this.figure;
+    if (!f.spin || this.still) return [u, v];
+    const a = f.spin * Math.max(0, f.t - f.settled);
+    const [cos, sin] = [Math.cos(a), Math.sin(a)];
+    return [u * cos - v * sin, u * sin + v * cos];
   }
 
   drawFigure(game, dt) {
@@ -307,8 +318,9 @@ export class View {
       let down = false;
       const end = line.length * glide(drawn);
       for (let i = 0; i < end; i++) {
-        const x = f.x + line[i][0] * f.half;
-        const y = f.y + line[i][1] * f.half;
+        const [u, v] = this.turned(line[i]);
+        const x = f.x + u * f.half;
+        const y = f.y + v * f.half;
         const hidden = spots.some((p) => (p.x - x) ** 2 + (p.y - y) ** 2 < p.ring ** 2);
         if (down && !hidden) ctx.lineTo(x, y);
         else if (!hidden) ctx.moveTo(x, y);
@@ -326,7 +338,7 @@ export class View {
     // The comet comes back and runs round the figure for as long as you look.
     if (this.still || drawn < 1) return;
     f.run = (f.run + (dt * 150) / s / f.half) % f.reach;
-    const [u, v] = along(f.trace, f.run);
+    const [u, v] = this.turned(along(f.trace, f.run));
     const x = f.x + u * f.half;
     const y = f.y + v * f.half;
     this.trail.push({ x, y, t: this.time });
@@ -450,7 +462,7 @@ export class View {
     ctx.lineWidth = 1.4 / s;
     ctx.lineJoin = "round";
     for (const leg of this.route) {
-      if (leg.from < game.at - (mode === "title" ? 1 : 40)) continue;
+      if (leg.from < game.at - (mode === "title" ? 1 : MOST)) continue;
       const { points } = leg;
       const last = leg === this.route.at(-1) && game.phase === "lost";
       ctx.strokeStyle = brass((last ? 0.35 : mode === "over" ? 0.95 : 0.55) * shown);

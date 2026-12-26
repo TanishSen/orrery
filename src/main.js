@@ -1,4 +1,5 @@
 import { createBoard } from "./board.js";
+import { createBuzz } from "./buzz.js";
 import { STEP, createGame, release, shouldRelease, step, takeOver } from "./engine.js";
 import { nextFigure } from "./figures.js";
 import { createLive } from "./live.js";
@@ -50,6 +51,7 @@ let flight; // how the last trip went
 let name = tidyName(store.get("name"));
 
 const board = createBoard(store);
+const buzz = createBuzz(store);
 const panel = createPanel({ store, quiet });
 const live = createLive({ address: document.querySelector('meta[name="live"]')?.content, store });
 const DEMO_LIMIT = 30 * 60 * 120; // steps. After half an hour the demo starts over
@@ -291,6 +293,7 @@ function advance(dt) {
         if (mode === "play") {
           setScore(game.score);
           sound.caught(game.catches, event.graze);
+          buzz.caught(event.graze);
         }
       }
       if (mode === "play") live.progress(run, steps);
@@ -392,6 +395,21 @@ $("sound").addEventListener("click", (event) => {
   $("sound").textContent = sound.on ? "Sound on" : "Sound off";
   if (sound.on) sound.caught(0);
 });
+
+// A page kept from before the switch existed plays on without it.
+if (buzz.able && $("buzz")) {
+  const show = () => {
+    $("buzz").setAttribute("aria-pressed", buzz.on);
+    $("buzz").textContent = buzz.on ? "Vibration on" : "Vibration off";
+  };
+  $("buzz").addEventListener("click", () => {
+    buzz.set(!buzz.on);
+    show();
+    buzz.caught(); // so that they feel what they turned on
+  });
+  show();
+  $("buzz").hidden = false;
+}
 
 document.addEventListener("visibilitychange", () => document.hidden && pause(true));
 window.addEventListener("blur", () => pause(true));

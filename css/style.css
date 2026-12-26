@@ -454,6 +454,28 @@ footer {
   visibility: hidden;
 }
 
+footer [hidden] {
+  display: none;
+}
+
+/* Room for the vibration switch, on the phones that have one. */
+@media (max-width: 480px), (max-height: 480px) {
+  footer:has(#buzz:not([hidden])) {
+    gap: 3px;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 410px), (max-width: 860px) and (max-height: 480px) {
+  footer:has(#buzz:not([hidden])) .by {
+    display: none;
+  }
+}
+@media (max-width: 340px) {
+  footer:has(#buzz:not([hidden])) {
+    font-size: 14.5px;
+  }
+}
+
 footer u {
   text-underline-offset: inherit;
   text-decoration-thickness: 1px;

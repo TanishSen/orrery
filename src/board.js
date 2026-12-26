@@ -108,7 +108,7 @@ function emblem(planets) {
     const dot = document.createElementNS(SVG, "circle");
     dot.setAttribute("cx", (x * 11.5).toFixed(1));
     dot.setAttribute("cy", (y * 11.5).toFixed(1));
-    dot.setAttribute("r", points.length > 12 ? 1 : 1.5);
+    dot.setAttribute("r", points.length > 25 ? 0.6 : points.length > 12 ? 1 : 1.5);
     svg.append(dot);
   }
   return svg;

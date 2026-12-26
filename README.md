@@ -13,11 +13,11 @@ Orrery is a one-tap game about a comet and the planets that catch it. It is name
 - **Don't wait.** A ring lasts three turns. Its marks wear down as the comet passes, and then it lets go for you.
 - **Cut it fine.** Catching the very edge of a ring, or leaping past a planet, is worth more.
 
-Rings shrink, the comet speeds up, and after a while the planets start to move.
+Rings shrink, the comet speeds up, and after a while the planets start to move. On an Android phone you feel each catch, and a switch at the bottom of the title screen turns that off.
 
 The sky changes as you score. It is blue at first, violet from 10, purple from 15, red from 20, pink from 25 and dark from 40. Each new sky brings two new kinds of planet.
 
-When you miss, the planets you reached or leapt past leave the chart and make a figure. There are 16 of them, from the Spark to the Orrery, and which one you get depends on how far you went. A line beside it says something about how you flew, taken from the trip itself.
+When you miss, the planets you reached or leapt past leave the chart and make a figure. There are 29 of them, from the Spark to the Galaxy at 60 planets, and which one you get depends on how far you went. A line beside it says something about how you flew, taken from the trip itself.
 
 Pick a name on the title screen and you are in. A small panel of glass at the top shows who is playing right now and the five best players of the day, and it moves as they fly. The board on the title screen keeps the ten best of all time.
 
@@ -39,6 +39,7 @@ It is plain JavaScript on a canvas, with no framework and no build step.
 | [`src/panel.js`](src/panel.js) | The panel of glass: today's best, as it happens. |
 | [`src/board.js`](src/board.js) | Shows the best players of all time. |
 | [`src/sound.js`](src/sound.js) | Makes the chimes. Sound is off until you turn it on. |
+| [`src/buzz.js`](src/buzz.js) | A short vibration for each catch, on phones that let a page ask for one. |
 | [`server/live.js`](server/live.js) | Who is here, what they are flying, and who is ahead. |
 | [`server/redis.js`](server/redis.js) | Keeps it all in Redis, so many servers show one game. [`server/memory.js`](server/memory.js) does the same for one server. |
 | [`server/index.js`](server/index.js) | Serves the game and live play together. |
