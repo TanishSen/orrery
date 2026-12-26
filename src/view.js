@@ -195,7 +195,8 @@ export class View {
     let s;
     if (mode === "over") {
       let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-      const first = Math.min(game.at, Math.max(game.from, game.at - MOST + 1));
+      // Only the end of a long trip, so that the place where it was lost can be seen.
+      const first = Math.min(game.at, Math.max(game.from, game.at - 24));
       for (const p of game.planets.slice(first, game.at + 1)) {
         const r = p.ring + 40;
         x0 = Math.min(x0, p.x - r);
@@ -250,7 +251,7 @@ export class View {
     for (let i = 0; i < 4; i++) {
       const edge = 3 * radius;
       half = Math.min((box.w * 0.86 - edge) / width, (box.h * 0.94 - caption - edge) / height, 300);
-      radius = clamp(f.gap * half * 0.27, 5, 38);
+      radius = clamp(f.gap * half * 0.27, 3.5, 38);
     }
     f.x = x;
     f.half = half / s;

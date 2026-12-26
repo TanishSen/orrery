@@ -165,9 +165,13 @@ test.describe("on a phone that can vibrate", () => {
     expect(await page.evaluate(() => felt)).toEqual([]);
 
     await play(page);
+    // The comet can still be on its way to its first planet, which is felt but not counted.
+    await page.waitForFunction(() => globalThis.orrery.game.phase === "orbit");
+    const count = () => page.evaluate(() => [felt.length, globalThis.orrery.game.catches]);
+    const [early, before] = await count();
     await playTo(page, 3);
-    const [times, catches] = await page.evaluate(() => [felt.length, globalThis.orrery.game.catches]);
-    expect(times).toBe(catches);
+    const [times, catches] = await count();
+    expect(times - early).toBe(catches - before);
     await loseComet(page);
     expect(await page.evaluate(() => felt.length)).toBe(times);
 

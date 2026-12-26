@@ -396,17 +396,20 @@ $("sound").addEventListener("click", (event) => {
   if (sound.on) sound.caught(0);
 });
 
-function showBuzz() {
-  $("buzz").hidden = !buzz.able;
-  $("buzz").setAttribute("aria-pressed", buzz.on);
-  $("buzz").textContent = buzz.on ? "Vibration on" : "Vibration off";
+// A page kept from before the switch existed plays on without it.
+if (buzz.able && $("buzz")) {
+  const show = () => {
+    $("buzz").setAttribute("aria-pressed", buzz.on);
+    $("buzz").textContent = buzz.on ? "Vibration on" : "Vibration off";
+  };
+  $("buzz").addEventListener("click", () => {
+    buzz.set(!buzz.on);
+    show();
+    buzz.caught(); // so that they feel what they turned on
+  });
+  show();
+  $("buzz").hidden = false;
 }
-$("buzz").addEventListener("click", () => {
-  buzz.set(!buzz.on);
-  showBuzz();
-  buzz.caught(); // so that they feel what they turned on
-});
-showBuzz();
 
 document.addEventListener("visibilitychange", () => document.hidden && pause(true));
 window.addEventListener("blur", () => pause(true));
