@@ -10,7 +10,7 @@
 //   offline       no server, or none that answers
 //   demo          connected to a server full of pretend players
 
-const VERSION = 1;
+const VERSION = 2; // as in server/live.js
 const BEAT = 15_000;
 const LATE = 8_000; // no answer to a beat in this long, and the line is dead
 const GIVE_UP = 12_000; // after this long without a line, say so
@@ -18,6 +18,7 @@ const WAITS = [300, 1000, 2000, 5000, 10_000, 20_000, 30_000];
 const HIDDEN = 30_000; // a tab in the background hangs up after this long
 const ASLEEP = 10 * 60_000; // and so does one that nobody touches
 const FORGOTTEN = 4001; // why the server hung up
+const OTHER = 4002; // it has other rules by now
 
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -87,6 +88,7 @@ export function createLive({ address, store }) {
     };
     socket.onclose = ({ code }) => {
       clearTimeout(slow);
+      if (code === OTHER) emit("old");
       if (code === FORGOTTEN && socket === line) forgotten();
       if (socket === trying) {
         trying = null;
@@ -270,7 +272,7 @@ export function createLive({ address, store }) {
   function tell() {
     const { game, run, step, told } = trip;
     if (!me || !open() || performance.now() < trip.held) return;
-    say({ t: "fly", game, from: told, releases: run.releases.slice(told), step });
+    say({ t: "fly", game, from: told, releases: run.releases.slice(told), step, lives: run.lives });
     trip.told = run.releases.length;
   }
 
@@ -338,6 +340,11 @@ export function createLive({ address, store }) {
       if (trip?.run !== run) return;
       trip.step = step;
       tell();
+    },
+
+    // The comet is lost, and the player won't carry on.
+    done(run) {
+      if (trip?.run === run) say({ t: "done", game: trip.game });
     },
 
     // Whether the server is still following this run.

@@ -2,8 +2,9 @@
 // they flew. The server uses this while the trip is still going on, so a score only
 // counts if somebody really flew it.
 
-import { STEP, createGame, release, shouldRelease, step, takeOver } from "./engine.js";
+import { STEP, carryOn, createGame, release, shouldRelease, step, takeOver } from "./engine.js";
 import { MOST } from "./figures.js";
+import { MOST_LIVES, earned } from "./stars.js";
 
 const TAU = Math.PI * 2;
 export const HOUR = 60 * 60 * 120; // in steps
@@ -20,11 +21,15 @@ export function isStart({ seed, wide, start }) {
   return typeof wide === "boolean" && (start === -1 || count(start));
 }
 
-// A run is { seed, wide, start, releases }. `releases` are the steps at which the
-// player let go.
+// The steps at which a lost comet carried on. Most trips have none.
+export const isLives = (lives) => Array.isArray(lives) && lives.length <= MOST_LIVES && lives.every((n) => count(n) && n > 0);
+
+// A run is { seed, wide, start, releases, lives }. `releases` are the steps at which
+// the player let go.
 export function isRun(run) {
   if (!run || typeof run !== "object" || !isStart(run)) return false;
-  const { start, releases } = run;
+  const { start, releases, lives = [] } = run;
+  if (!isLives(lives)) return false;
   if (!Array.isArray(releases) || releases.length > MOST_RELEASES) return false;
   return releases.every((n, i) => count(n) && n >= start && (!i || n > releases[i - 1]));
 }
@@ -37,6 +42,9 @@ export class Trip {
     this.now = 0; // steps flown so far
     this.releases = [];
     this.next = 0; // the first release that hasn't been flown yet
+    this.lives = []; // when it carries on after the comet is lost
+    this.lived = 0; // how many of those are behind us
+    this.may = () => true; // whether there is a star for the next one
     this.waits = []; // turns flown before each release, not counting the first ring
     this.leaps = 0;
     this.slipped = false;
@@ -48,6 +56,15 @@ export class Trip {
   fly(until) {
     while (this.now < until && !this.result) if (!this.move()) return false;
     return this.next === this.releases.length || !this.result;
+  }
+
+  // Goes on after the comet was lost, if that was to happen just now.
+  revive() {
+    if (this.lives[this.lived] !== this.now || !this.may() || !carryOn(this.game)) return false;
+    this.lived++;
+    this.slipped = false;
+    this.result = null;
+    return true;
   }
 
   move() {
@@ -70,6 +87,7 @@ export class Trip {
       this.result = this.summary();
     }
     this.now++;
+    if (this.result) this.revive();
     return true;
   }
 
@@ -87,6 +105,7 @@ export class Trip {
       catches: game.catches,
       grazes: game.grazes,
       leaps: this.leaps,
+      stars: earned(game.score, game.seed) - this.lived, // that it brought, or cost
       slipped: this.slipped,
       wait: waits.length ? waits.reduce((a, b) => a + b) / waits.length : 0,
     };
@@ -98,6 +117,7 @@ export function replay(run) {
   if (!isRun(run)) return null;
   const trip = new Trip(run);
   trip.releases = run.releases;
+  trip.lives = run.lives ?? [];
   while (trip.now < HOUR && !trip.stuck) {
     if (!trip.move()) return null;
     if (trip.result) return trip.next === run.releases.length ? trip.result : null;

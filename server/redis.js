@@ -21,13 +21,13 @@ import { DAY, KEEP, NOBODY, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } 
 
 const ABOUT = `
 local function about(id)
-  local p = redis.call('HMGET', K .. 'player:' .. id, 'name', 'best', 'planets', 'trips', 'catches', 'grazes', 'leaps')
+  local p = redis.call('HMGET', K .. 'player:' .. id, 'name', 'best', 'planets', 'trips', 'catches', 'grazes', 'leaps', 'stars')
   if not p[1] then return nil end
   local best = redis.call('ZREVRANK', K .. 'ever', id)
   local today = redis.call('ZREVRANK', day, id)
   return cjson.encode({
     id = id, name = p[1], best = tonumber(p[2]), planets = tonumber(p[3]), trips = tonumber(p[4]),
-    catches = tonumber(p[5]), grazes = tonumber(p[6]), leaps = tonumber(p[7]),
+    catches = tonumber(p[5]), grazes = tonumber(p[6]), leaps = tonumber(p[7]), stars = tonumber(p[8] or 0),
     rank = best and best + 1 or cjson.null, rankToday = today and today + 1 or cjson.null,
     today = math.floor(tonumber(redis.call('ZSCORE', day, id) or 0)),
   })
@@ -115,7 +115,7 @@ if not t[3] then
 end
 return redis.call('HGETALL', key)`,
 
-  // trip, releases, step
+  // trip, releases, step, lives
   Hold: `
 local key = K .. 'trip:' .. A[1]
 if redis.call('EXISTS', key) == 0 then return end
@@ -123,10 +123,10 @@ local old = redis.call('HMGET', key, 'releases', 'step')
 local further = tonumber(A[3]) - tonumber(old[2] or -1)
 -- A longer list is a longer text.
 if further > 0 or (further == 0 and #A[2] > #(old[1] or '')) then
-  redis.call('HSET', key, 'releases', A[2], 'step', A[3])
+  redis.call('HSET', key, 'releases', A[2], 'step', A[3], 'lives', A[4])
 end`,
 
-  // trip, player, score, planets, catches, grazes, leaps, value, shown
+  // trip, player, score, planets, catches, grazes, leaps, value, shown, stars
   Finish: `
 local key, player = K .. 'trip:' .. A[1], K .. 'player:' .. A[2]
 if redis.call('HGET', key, 'player') ~= A[2] or redis.call('EXISTS', player) == 0 then return nil end
@@ -137,6 +137,7 @@ redis.call('HINCRBY', player, 'trips', 1)
 redis.call('HINCRBY', player, 'catches', A[5])
 redis.call('HINCRBY', player, 'grazes', A[6])
 redis.call('HINCRBY', player, 'leaps', A[7])
+if A[10] ~= '0' and redis.call('HINCRBY', player, 'stars', A[10]) < 0 then redis.call('HSET', player, 'stars', 0) end
 if tonumber(A[3]) > tonumber(redis.call('HGET', player, 'best')) then
   redis.call('HSET', player, 'best', A[3], 'planets', A[4])
   redis.call('ZADD', K .. 'ever', A[8], A[2])
@@ -162,6 +163,25 @@ if tonumber(A[2]) > tonumber(best) then
   redis.call('ZADD', K .. 'ever', A[4], A[1])
   redis.call('INCR', K .. 'boards')
 end
+return 1`,
+
+  // player, how many more
+  Stars: `
+local player = K .. 'player:' .. A[1]
+if redis.call('EXISTS', player) == 0 then return nil end
+local n = redis.call('HINCRBY', player, 'stars', A[2])
+if n < 0 then
+  redis.call('HSET', player, 'stars', 0)
+  return 0
+end
+return n`,
+
+  // trip, score
+  Claim: `
+local key = K .. 'trip:' .. A[1]
+if redis.call('EXISTS', key) == 0 then return 1 end
+if redis.call('HSETNX', key, 'done', 1) == 0 then return 0 end
+redis.call('HSET', key, 'score', A[2])
 return 1`,
 
   // now, changes, news, top, how long to keep the day
@@ -253,7 +273,7 @@ const list = (value) => (Array.isArray(value) ? value : []); // Lua writes an em
 const parsed = (text) => (text ? JSON.parse(text) : null);
 
 function readTrip(fields) {
-  const { seed, at, player, wide, start, begun, releases = "[]", step = 0, done, score } = fields;
+  const { seed, at, player, wide, start, begun, releases = "[]", lives = "[]", step = 0, done, score } = fields;
   return {
     seed: Number(seed),
     at: Number(at),
@@ -262,6 +282,7 @@ function readTrip(fields) {
     start: Number(start),
     begun: Number(begun ?? at),
     releases: JSON.parse(releases),
+    lives: JSON.parse(lives),
     step: Number(step),
     done: Boolean(done),
     score: score === undefined ? null : Number(score),
@@ -306,15 +327,20 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
       const flat = await call("Begin", id, player, String(wide), start, now(), TRIP_LIFE);
       return flat ? { id, ...readTrip(pairs(flat)) } : null;
     },
-    hold: async (id, releases, step) => void (await call("Hold", id, JSON.stringify(releases), step)),
-    async finish(id, player, { score, planets, catches, grazes, leaps }) {
-      return parsed(await call("Finish", id, player, score, planets, catches, grazes, leaps, String(rankEver(score, now())), SHOWN));
+    hold: async (id, releases, step, lives = []) => void (await call("Hold", id, JSON.stringify(releases), step, JSON.stringify(lives))),
+    async finish(id, player, { score, planets, catches, grazes, leaps, stars = 0 }) {
+      return parsed(await call("Finish", id, player, score, planets, catches, grazes, leaps, String(rankEver(score, now())), SHOWN, String(stars)));
     },
-    async keepTrip({ id, seed, at, player, wide, start, begun, releases, step }) {
-      const fields = { seed, at, player, wide, start, begun, releases: JSON.stringify(releases) };
+    async keepTrip({ id, seed, at, player, wide, start, begun, releases, step, lives }) {
+      const fields = { seed, at, player, wide, start, begun, releases: JSON.stringify(releases), lives: JSON.stringify(lives) };
       await call("Keep", id, TRIP_LIFE, step, ...Object.entries(fields).flat().map(String));
     },
     record: async (id, { score, planets }) => Boolean(await call("Record", id, score, planets, String(rankEver(score, now())))),
+    // Life stars earned or used. Returns how many there are now, or null for nobody.
+    addStars: async (id, n) => call("Stars", id, n),
+    stars: async (id) => Number(await redis.hget(`${K}player:${id}`, "stars")),
+    // Ends a kept trip, once. Returns false if that has happened already.
+    claim: async (id, score) => (await call("Claim", id, score)) === 1,
     // Goes up whenever the board may have changed.
     changes: async () => Number(await redis.get(`${K}boards`)),
     async drop(id) {

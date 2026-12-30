@@ -528,6 +528,87 @@ footer :is(a, button) {
   left: var(--edge);
 }
 
+/* Life stars: how many there are, and the question when the comet is lost */
+
+#stars {
+  position: fixed;
+  top: calc(26px + env(safe-area-inset-top) + clamp(64px, 8vw, 104px) * 0.95);
+  left: var(--edge);
+  margin: 0;
+  font-size: 17px;
+  color: var(--brass);
+  pointer-events: none;
+  transform-origin: 0 50%;
+}
+
+#stars[hidden],
+html:not([data-mode="play"]) #stars {
+  display: none;
+}
+
+.ask {
+  position: fixed;
+  z-index: 2;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  padding: 24px;
+  text-align: center;
+  background: rgb(3 22 36 / 0.72);
+  opacity: 0;
+  visibility: hidden;
+}
+
+[data-asking] .ask {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 320ms ease-out;
+}
+
+.ask .number {
+  margin: 0;
+  font-size: clamp(44px, 7vw, 88px);
+}
+
+.ask p {
+  max-width: 34ch;
+  margin: 0;
+}
+
+.ask .actions {
+  justify-content: center;
+}
+
+.ask button {
+  pointer-events: auto;
+}
+
+.ask .left {
+  width: 180px;
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgb(240 244 247 / 0.2);
+}
+
+.ask .left i {
+  display: block;
+  height: 100%;
+  background: var(--brass);
+  transform-origin: 0 50%;
+}
+
+@media (max-height: 480px) {
+  .ask {
+    gap: 12px;
+  }
+  #stars {
+    top: calc(26px + env(safe-area-inset-top) + 66px);
+  }
+}
+
 /* Today's best players: a small panel of glass over the sky */
 
 #live {
@@ -861,7 +942,7 @@ footer :is(a, button) {
   [data-mode="over"] .over {
     transform: translateY(-50%);
   }
-  #score {
+  :is(#score, #stars) {
     left: max(var(--edge), 3vw);
   }
   footer {

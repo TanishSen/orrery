@@ -23,6 +23,7 @@
     <div id="veil" aria-hidden="true"></div>
 
     <output id="score" aria-hidden="true">0</output>
+    <p id="stars" role="img" hidden></p>
     <button id="sound" class="plain" type="button" aria-pressed="false">Sound off</button>
 
     <button id="top" class="plain" type="button">Top players <span id="leader"></span></button>
@@ -54,7 +55,7 @@
           <button id="play" class="brass" type="submit">Play</button>
           <p id="name-problem" class="problem" role="alert"></p>
         </form>
-        <p class="small">Tap, click or press space. Each ring lasts three turns.</p>
+        <p class="small">Tap, click or press space. Each ring lasts three turns. <span id="tip">About 30 points earn a life star.</span></p>
       </section>
 
       <section class="words over" aria-label="Game over">
@@ -74,6 +75,16 @@
         <p class="empty" hidden>Nobody yet. The first name here could be yours.</p>
         <p class="you" hidden></p>
         <p class="where" hidden>These are the best scores on this device.</p>
+      </section>
+
+      <section id="ask" class="ask" role="alertdialog" aria-labelledby="ask-heading" aria-describedby="ask-stars">
+        <h2 id="ask-heading" class="number">Carry on?</h2>
+        <p id="ask-stars"></p>
+        <div class="actions">
+          <button id="carry" class="brass" type="button">Use a life star</button>
+          <button id="stop" class="line" type="button">End the trip</button>
+        </div>
+        <span class="left" aria-hidden="true"><i id="ask-left"></i></span>
       </section>
 
       <section class="pause" aria-label="Paused">
@@ -96,9 +107,9 @@
     <dialog id="privacy" aria-labelledby="privacy-heading">
       <div class="prose">
         <h2 id="privacy-heading">What Orrery knows</h2>
-        <p>The name you pick, your scores and whether you are playing are shown to everyone. Use a nickname if you like.</p>
+        <p>The name you pick, your scores and whether you are playing are shown to everyone. Use a nickname if you like. How many life stars you have is kept too, but only you see it.</p>
         <p>There is no account, no tracking and no advertising. A secret kept in this browser is how the game knows you again. Your internet address is only used, scrambled, to count visits for a few minutes. Nobody else sees it.</p>
-        <p>If you stay away for a year, you are forgotten. You can also be forgotten now: your name, scores and places on the boards are deleted, and that can't be undone.</p>
+        <p>If you stay away for a year, you are forgotten. You can also be forgotten now: your name, scores, life stars and places on the boards are deleted, and that can't be undone.</p>
         <button id="forget" class="line" type="button">Forget me</button>
         <p id="forget-later" role="status"></p>
       </div>

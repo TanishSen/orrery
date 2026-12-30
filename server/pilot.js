@@ -53,6 +53,7 @@ export function createPilot(socket, { name, goal = () => 5 + Math.random() * 30,
       if (!message.me) say({ t: "join", name });
       else play();
     } else if (message.t === "joined") play();
+    else if (message.t === "ask") say({ t: "done", game: message.game });
     else if (message.t === "over" || message.t === "void") {
       next = message.next;
       if (message.t === "over") onOver(message);

@@ -64,10 +64,10 @@ export function createMemoryStore({ now = Date.now } = {}) {
 
   function about(id) {
     if (!players.has(id)) return null;
-    const { name, best, planets, trips, catches, grazes, leaps } = players.get(id);
+    const { name, best, planets, trips, catches, grazes, leaps, stars } = players.get(id);
     const list = ranked();
     return {
-      id, name, best, planets, trips, catches, grazes, leaps,
+      id, name, best, planets, trips, catches, grazes, leaps, stars,
       rank: place(ever(), id),
       today: Math.floor(scores().get(id) ?? 0),
       rankToday: place(list, id),
@@ -87,7 +87,7 @@ export function createMemoryStore({ now = Date.now } = {}) {
     // Gives a new player their name. Returns null when somebody else has it.
     async register({ id, token, name, nameId }) {
       if (names.has(nameId)) return null;
-      players.set(id, { id, token, name, nameId, best: 0, planets: 0, trips: 0, catches: 0, grazes: 0, leaps: 0, seen: now() });
+      players.set(id, { id, token, name, nameId, best: 0, planets: 0, trips: 0, catches: 0, grazes: 0, leaps: 0, stars: 0, seen: now() });
       tokens.set(token, id);
       names.set(nameId, id);
       return about(id);
@@ -123,7 +123,7 @@ export function createMemoryStore({ now = Date.now } = {}) {
     },
 
     async openTrip({ id, seed, at }) {
-      trips.set(id, { id, seed, at, player: null, releases: [], step: 0, done: false, score: null, until: now() + TRIP_LIFE });
+      trips.set(id, { id, seed, at, player: null, releases: [], lives: [], step: 0, done: false, score: null, until: now() + TRIP_LIFE });
     },
 
     async trip(id) {
@@ -136,18 +136,18 @@ export function createMemoryStore({ now = Date.now } = {}) {
       const trip = trips.get(id);
       if (!trip || trip.done || (trip.player && trip.player !== player)) return null;
       if (!trip.player) Object.assign(trip, { player, wide, start, begun: now(), until: now() + TRIP_LIFE });
-      return { ...trip, releases: [...trip.releases] };
+      return { ...trip, releases: [...trip.releases], lives: [...trip.lives] };
     },
 
     // How far a trip had got when its connection ended.
-    async hold(id, releases, step) {
+    async hold(id, releases, step, lives = []) {
       const trip = trips.get(id);
       if (!trip) return;
-      if (step > trip.step || (step === trip.step && releases.length > trip.releases.length)) Object.assign(trip, { releases: [...releases], step });
+      if (step > trip.step || (step === trip.step && releases.length > trip.releases.length)) Object.assign(trip, { releases: [...releases], step, lives: [...lives] });
     },
 
     // Writes down how a trip went, once. Returns null if it was already over.
-    async finish(id, playerId, { score, planets, catches, grazes, leaps }) {
+    async finish(id, playerId, { score, planets, catches, grazes, leaps, stars = 0 }) {
       const trip = trips.get(id);
       const player = players.get(playerId);
       if (!trip || trip.done || trip.player !== playerId || !player) return null;
@@ -156,6 +156,7 @@ export function createMemoryStore({ now = Date.now } = {}) {
       player.catches += catches;
       player.grazes += grazes;
       player.leaps += leaps;
+      player.stars = Math.max(0, player.stars + stars);
       if (score > player.best) {
         Object.assign(player, { best: score, planets, value: rankEver(score, now()) });
         if (place(ever(), playerId) <= SHOWN) boards++;
@@ -177,6 +178,21 @@ export function createMemoryStore({ now = Date.now } = {}) {
         Object.assign(player, { best: score, planets, value: rankEver(score, now()) });
         boards++;
       }
+      return true;
+    },
+
+    // Life stars earned or used. Returns how many there are now, or null for nobody.
+    async addStars(id, n) {
+      const player = players.get(id);
+      return player ? (player.stars = Math.max(0, player.stars + n)) : null;
+    },
+    stars: async (id) => players.get(id)?.stars ?? 0,
+
+    // Ends a kept trip, once. Returns false if that has happened already.
+    async claim(id, score) {
+      const trip = trips.get(id);
+      if (trip?.done) return false;
+      if (trip) Object.assign(trip, { done: true, score });
       return true;
     },
 
