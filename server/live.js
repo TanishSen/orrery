@@ -17,7 +17,7 @@ import { freeName, nameTrouble } from "./names.js";
 import { matches, scramble } from "./pins.js";
 import { DAY, NOBODY, TRIP_LIFE, dayOf } from "./rules.js";
 
-export const VERSION = 2; // goes up when the rules of flight change. src/live.js has the same
+export const VERSION = 3; // goes up when the rules of flight change. src/live.js has the same
 export const LARGEST = 64 * 1024; // of one message, in bytes. A long trip is about 20 KB
 const STEPS = 120; // a second
 const MILESTONE = 25; // points between one mention and the next

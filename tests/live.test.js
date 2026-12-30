@@ -526,6 +526,7 @@ test("everybody hears once that somebody reached 25, however often they do", asy
   for (let i = 0; i < 2; i++) {
     const { id } = game;
     await a.play(clock, game, { goal: 27 });
+    a.say({ t: "done", game: id }); // a trip this long may have earned a star, which it doesn't use
     game = (await a.until((m) => m.t === "over" && m.game === id)).next;
   }
   await pause(100);

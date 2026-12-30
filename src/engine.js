@@ -8,9 +8,10 @@ export const TURNS = 3;
 
 const TAU = Math.PI * 2;
 const CATCH_MARGIN = 14; // a planet catches a little outside its ring
-const WELL = 1.9; // gravity reaches this many ring radii
-const PULL = 1.1; // how fast gravity can turn the comet, in radians a second
+const NEAR = 1.9; // a comet within this many ring radii of a planet isn't lost yet
+const G = 8; // how strong gravity is. The comet is light, so it is all that has to be known
 const STEER = 9; // how eagerly a caught comet settles on its ring
+const SETTLE = 4; // how eagerly its speed becomes that of the ring
 const GRAZE = 0.76; // how close to the edge a catch has to be to earn a bonus
 const LOCK = 0.12; // seconds after a catch before the comet can go again
 
@@ -145,11 +146,12 @@ export function carryOn(game) {
   c.x = p.x + cos(start) * p.ring;
   c.y = p.y + sin(start) * p.ring;
   c.heading = start + Math.PI / 2;
+  c.speed = difficulty(level(game, game.at)).speed; // gravity has changed it since
   return true;
 }
 
-// How far the comet's straight path would pass from planet `p`, as a share of
-// its ring. Infinity when the planet is behind the comet.
+// How far the comet would pass from planet `p` if nothing pulled at it, as a share
+// of its ring. Infinity when the planet is behind the comet.
 export function aim(game, p = game.planets[game.at + 1]) {
   const { x, y, heading } = game.comet;
   const dx = p.x - x;
@@ -171,6 +173,8 @@ function orbit(game, dt, events) {
   // Aim along the ring, leaning in or out by however far off the ring it is.
   const lean = atan((3 * (dist - p.ring)) / p.ring);
   const want = angle + game.turn * (Math.PI / 2 + lean);
+  // It keeps its momentum when it is caught, and only then takes on the ring's speed.
+  c.speed += (difficulty(level(game, game.at)).speed - c.speed) * (1 - exp(-SETTLE * dt));
   c.heading += (game.turn * c.speed * dt) / dist;
   c.heading += wrap(want - c.heading) * (1 - exp(-STEER * dt));
   c.x += cos(c.heading) * c.speed * dt;
@@ -183,6 +187,45 @@ function orbit(game, dt, events) {
     game.phase = "flight";
     events.push({ type: "slip" });
   }
+}
+
+// Moves a free comet on by `dt`. Every planet around it pulls at it by Newton's law:
+// in proportion to its mass, and to one over the square of how far away it is. So the
+// comet falls towards a planet, gains speed on the way in and loses it on the way out.
+function fall(game, c, dt) {
+  let vx = cos(c.heading) * c.speed;
+  let vy = sin(c.heading) * c.speed;
+  for (let i = game.at; i < game.planets.length; i++) {
+    const p = game.planets[i];
+    const dx = p.x - c.x;
+    const dy = p.y - c.y;
+    const dist = hypot(dx, dy);
+    // They are all of the same stone, so the mass goes with the cube of the radius.
+    const pull = (G * p.radius * p.radius * p.radius * dt) / (dist * dist * dist);
+    vx += dx * pull;
+    vy += dy * pull;
+  }
+  c.speed = hypot(vx, vy);
+  c.heading = atan2(vy, vx);
+  c.x += vx * dt;
+  c.y += vy * dt;
+}
+
+// Where the comet would go if it were let go now, for as long as `seconds`, and the
+// planet that would catch it, if any. Takes the planets to stand still, which the
+// first ones do.
+export function foresee(game, seconds = 1.5) {
+  const c = { ...game.comet };
+  const points = [];
+  for (let t = 0; t < seconds; t += STEP) {
+    for (let i = game.at + 1; i < game.planets.length; i++) {
+      const p = game.planets[i];
+      if (hypot(p.x - c.x, p.y - c.y) <= p.ring + CATCH_MARGIN) return { points, planet: p };
+    }
+    fall(game, c, STEP);
+    points.push([c.x, c.y]);
+  }
+  return { points, planet: null };
 }
 
 function flight(game, dt, events) {
@@ -198,17 +241,11 @@ function flight(game, dt, events) {
     if (dist <= p.ring + CATCH_MARGIN) return caught(game, i, events);
     if (dx * cos(c.heading) + dy * sin(c.heading) > 0 && aim(game, p) < 3) ahead = true;
     nearest = Math.min(nearest, dist / p.ring);
-    if (dist < p.ring * WELL) {
-      const off = wrap(atan2(dy, dx) - c.heading);
-      const reach = PULL * dt * (1 - dist / (p.ring * WELL)) * 2;
-      c.heading += Math.max(-reach, Math.min(reach, off));
-    }
   }
 
-  c.x += cos(c.heading) * c.speed * dt;
-  c.y += sin(c.heading) * c.speed * dt;
+  fall(game, c, dt);
 
-  if (!ahead && nearest > WELL) {
+  if (!ahead && nearest > NEAR) {
     game.phase = "lost";
     game.lostAt = game.time;
     events.push({ type: "lost", score: game.score });
@@ -235,7 +272,6 @@ function caught(game, i, events) {
   game.score += points;
   if (points) game.catches += 1;
   if (points && graze) game.grazes += 1;
-  c.speed = difficulty(level(game, i)).speed;
   while (game.planets.length < i + 4) addPlanet(game);
   events.push({ type: "catch", planet: p, graze, skipped, points });
 }

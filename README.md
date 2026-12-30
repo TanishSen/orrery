@@ -8,7 +8,7 @@ Orrery is a one-tap game about a comet and the planets that catch it. It is name
 
 ## How to play
 
-- **Let go.** Tap, click or press space, and the comet flies off in a straight line.
+- **Let go.** Tap, click or press space, and the comet flies off. The planets pull at it by Newton's law of gravity, very slightly, so its path bends a little.
 - **Get caught.** If the next planet is in the way, its gravity takes the comet in. Each planet is worth a point.
 - **Don't wait.** A ring lasts three turns. Its marks wear down as the comet passes, and then it lets go for you.
 - **Cut it fine.** Catching the very edge of a ring, or leaping past a planet, is worth more.
