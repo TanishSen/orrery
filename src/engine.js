@@ -31,7 +31,7 @@ export function difficulty(n) {
   const k = 1 - exp(-n / 14);
   return {
     ring: 100 - 28 * k,
-    speed: 235 + 145 * k,
+    speed: 245 + 152 * k,
     gap: 270 + 40 * k,
     sway: n < 8 ? 0 : 44 * (1 - exp(-(n - 7) / 12)),
   };
@@ -75,6 +75,7 @@ function addPlanet(game) {
 export function createGame({ seed = 1, heading = -Math.PI / 2, demo = false } = {}) {
   const rand = random(seed);
   const game = {
+    seed,
     rand,
     heading,
     side: rand() < 0.5 ? 1 : -1,
@@ -128,6 +129,22 @@ function movePlanets(game) {
 export function release(game) {
   if (game.phase !== "orbit" || game.sinceCatch < LOCK) return false;
   game.phase = "flight";
+  return true;
+}
+
+// Puts a lost comet back on the ring of the last planet that caught it, as if no time
+// had gone by since. The score stays. Returns false if the comet isn't lost.
+export function carryOn(game) {
+  if (game.phase !== "lost") return false;
+  const c = game.comet;
+  const p = game.planets[game.at];
+  const start = game.heading + Math.PI * 0.75;
+  game.time = game.lostAt;
+  movePlanets(game);
+  Object.assign(game, { phase: "orbit", turn: 1, swept: 0, sweptFrom: start, sinceCatch: 0 });
+  c.x = p.x + cos(start) * p.ring;
+  c.y = p.y + sin(start) * p.ring;
+  c.heading = start + Math.PI / 2;
   return true;
 }
 
@@ -193,6 +210,7 @@ function flight(game, dt, events) {
 
   if (!ahead && nearest > WELL) {
     game.phase = "lost";
+    game.lostAt = game.time;
     events.push({ type: "lost", score: game.score });
   }
 }

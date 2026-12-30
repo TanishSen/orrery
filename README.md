@@ -19,6 +19,8 @@ The sky changes as you score. It is blue at first, violet from 10, purple from 1
 
 When you miss, the planets you reached or leapt past leave the chart and make a figure. There are 29 of them, from the Spark to the Galaxy at 60 planets, and which one you get depends on how far you went. A line beside it says something about how you flew, taken from the trip itself.
 
+A trip also earns life stars: the first at a score between 26 and 34, different every time, then at 60, at 90 and every 30 after that. The planet that brings the next one glows gold. When the comet is lost, one star lets you carry on from your last planet, once in each trip. Stars you don't use are kept for later trips.
+
 Pick a name on the title screen and you are in. A small panel of glass at the top shows who is playing right now and the five best players of the day, and it moves as they fly. The board on the title screen keeps the ten best of all time.
 
 ## How it works
@@ -33,6 +35,7 @@ It is plain JavaScript on a canvas, with no framework and no build step.
 | [`src/sphere.js`](src/sphere.js) | Wraps a stone round a sphere, lights it and turns it, one pixel at a time. |
 | [`src/view.js`](src/view.js) | Draws the chart and moves the camera. |
 | [`src/figures.js`](src/figures.js) | Knows where each planet goes at the end, for any number of planets. |
+| [`src/stars.js`](src/stars.js) | When a trip earns a life star. |
 | [`src/replay.js`](src/replay.js) | Flies a finished game again from the moments you let go. |
 | [`src/maths.js`](src/maths.js) | Sines and roots that come out the same in every browser and on the server. |
 | [`src/live.js`](src/live.js) | The line to the live server, and what to do when it drops. |
@@ -75,7 +78,7 @@ browser ◀── today's best, who is here ── every server ◀── one ch
 
 **What it can't stop.** A program that plays the game well, in real time, looks like a person who plays well.
 
-**Scores only.** Live play asks a lot of the database: every change is dozens of commands. With `SCORES_ONLY=1` (or `together: false` and [`server/sparing.js`](server/sparing.js)) the panel is gone, trips are followed in the server's memory, and the database only hears of new players and of scores that reach the ten best. The server still flies every trip again.
+**Scores only.** Live play asks a lot of the database: every change is dozens of commands. With `SCORES_ONLY=1` (or `together: false` and [`server/sparing.js`](server/sparing.js)) the panel is gone, trips are followed in the server's memory, and the database only hears of new players, of life stars and of scores that reach the ten best. The server still flies every trip again.
 
 The keys in Redis are listed at the top of [`server/redis.js`](server/redis.js). They make themselves, so there is nothing to migrate.
 

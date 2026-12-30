@@ -10,11 +10,12 @@
 
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { nameId, tidyName } from "../src/names.js";
-import { HOUR, MOST_RELEASES, Trip, isStart } from "../src/replay.js";
+import { HOUR, MOST_RELEASES, Trip, isLives, isStart } from "../src/replay.js";
+import { MOST_LIVES, earned } from "../src/stars.js";
 import { freeName, nameTrouble } from "./names.js";
 import { NOBODY, TRIP_LIFE, dayOf } from "./rules.js";
 
-export const VERSION = 1;
+export const VERSION = 2; // goes up when the rules of flight change. src/live.js has the same
 export const LARGEST = 64 * 1024; // of one message, in bytes. A long trip is about 20 KB
 const STEPS = 120; // a second
 const MILESTONE = 25; // points between one mention and the next
@@ -29,6 +30,7 @@ const TIMES = {
   silence: 45_000, // a connection this quiet is dead
   flying: 30_000, // without letting go for this long, nobody is really playing
   idle: 60_000,
+  ask: 15_000, // how long a lost trip waits for the player to carry on. The page asks for ten seconds
   turn: 0, // when to ask a browser to connect again. 0 is never
 };
 
@@ -255,8 +257,9 @@ export function createLive({ store, demo = false, together = true, times = {}, l
   // Writes down how far a trip has got, so that it can only go on from there.
   async function park(conn) {
     const { trip, game } = conn;
+    unask(conn);
     conn.trip = null;
-    if (trip) await store.hold(game.id, trip.releases, trip.now);
+    if (trip) await store.hold(game.id, trip.releases, trip.now, trip.lives.slice(0, trip.lived));
   }
 
   // Flies a trip on, a stretch at a time. Returns false if it could not have happened.
@@ -283,6 +286,7 @@ export function createLive({ store, demo = false, together = true, times = {}, l
 
   async function giveUp(conn, reason) {
     const { id } = conn.game;
+    unask(conn);
     await store.drop(id);
     conn.trip = null;
     conn.send({ t: "void", game: id, reason, next: await issue(conn) });
@@ -290,8 +294,10 @@ export function createLive({ store, demo = false, together = true, times = {}, l
   }
 
   const hears = {
-    async hello(conn, { token, game }) {
+    async hello(conn, { token, game, v: rules = VERSION }) {
       if (conn.greeted) return;
+      // A page from before the rules changed would fly trips that don't add up here.
+      if (rules !== VERSION) return conn.bar(4002, "Another version");
       conn.player = typeof token === "string" ? await store.find(hash(token)) : null;
       const { game: next, over } = await keep(conn, game);
       if (conn.player) news.push({ kind: "join", id: conn.player.id, name: conn.player.name });
@@ -346,28 +352,33 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       // Whatever was flown on an earlier connection stays as it was.
       const trip = new Trip(begun);
       trip.releases = begun.releases;
+      trip.lives = begun.lives;
+      // The ones it carried on with before were paid for then.
+      trip.may = () => trip.lived < begun.lives.length || starsOf(conn, trip) > 0;
       if (!(await flyOn(trip, begun.step))) return giveUp(conn, "That trip could not be checked.");
       conn.trip = trip;
       conn.marks = Math.max(conn.marks, Math.floor(trip.game.score / MILESTONE)); // that was said when it was scored
       conn.flownAt = conn.busyAt = now();
       conn.resting = false;
-      if (trip.result) return finish(conn, trip);
+      if (trip.result) return lost(conn, trip);
       sit(conn, { fresh: true });
     },
 
     // `releases` are the ones from number `from` on, and the player has flown
-    // `step` steps without letting go again.
-    async fly(conn, { game, from, releases, step }) {
+    // `step` steps without letting go again. `lives` is when they carried on.
+    async fly(conn, { game, from, releases, step, lives = [] }) {
       const { trip } = conn;
       if (!trip || conn.game.id !== game) return;
-      if (!whole(from, MOST_RELEASES) || !whole(step, Number.MAX_SAFE_INTEGER) || !Array.isArray(releases)) return conn.strike();
+      if (!whole(from, MOST_RELEASES) || !whole(step, Number.MAX_SAFE_INTEGER) || !Array.isArray(releases) || !isLives(lives)) return conn.strike();
       if (step > HOUR) return giveUp(conn, "That trip was too long to check.");
       if (now() - conn.game.begun > LIFE) return (await ended(conn)) || giveUp(conn, "That trip was open for too long.");
+      const carries = lives.length > trip.lives.length;
+      if (trip.result && !carries) return; // it waits for an answer
       const known = trip.releases.length;
       if (from > known) return conn.send({ t: "again", game });
       const more = releases.slice(known - from);
       const same = releases.slice(0, known - from).every((n, i) => n === trip.releases[from + i]);
-      if (same && !more.length && step <= trip.now) return; // nothing new
+      if (same && !more.length && !carries && step <= trip.now) return; // nothing new
 
       let least = Math.max(trip.start, trip.now, (trip.releases.at(-1) ?? -1) + 1);
       const inOrder = more.every((n) => {
@@ -375,22 +386,33 @@ export function createLive({ store, demo = false, together = true, times = {}, l
         least = n + 1;
         return good;
       });
-      if (!same || !inOrder || known + more.length > MOST_RELEASES) return giveUp(conn, "That trip could not be checked.");
+      const livesFit = trip.lives.every((n, i) => n === lives[i]) && (!carries || lives.at(-1) >= trip.now);
+      if (!same || !inOrder || !livesFit || known + more.length > MOST_RELEASES) return giveUp(conn, "That trip could not be checked.");
       // Nobody can have flown for longer than it is since they began. The news of that
       // can be late, when a connection was lost just then, so this only has to wait.
       const early = step - Math.max(0, trip.start) - possible(conn.game.begun);
       if (early > 0) return conn.send({ t: "wait", game, ms: Math.ceil((early / STEPS) * 1000) });
 
       const before = trip.game.score;
+      trip.lives = lives;
+      if (trip.result) {
+        if (!trip.revive()) return finish(conn, trip); // there is no star for it
+        unask(conn);
+      }
       trip.releases.push(...more);
       const flown = await flyOn(trip, step);
       if (conn.trip !== trip) return; // it goes on over another connection
       if (!flown) return giveUp(conn, "That trip could not be checked.");
-      if (more.length) conn.flownAt = conn.busyAt = now();
-      if (trip.result) return finish(conn, trip);
+      if (more.length || carries) conn.flownAt = conn.busyAt = now();
+      if (trip.result) return lost(conn, trip);
       const { score } = trip.game;
       if (score > before) scored(conn, score);
       if (score > before || more.length) sit(conn);
+    },
+
+    // They won't carry on.
+    async done(conn, { game }) {
+      if (conn.trip?.result && conn.game.id === game) await finish(conn, conn.trip);
     },
 
     async beat(conn, { doing: where, still }) {
@@ -402,6 +424,7 @@ export function createLive({ store, demo = false, together = true, times = {}, l
     async forget(conn) {
       if (!conn.player) return;
       const { id } = conn.player;
+      unask(conn);
       conn.player = conn.trip = null;
       conn.score = conn.marks = 0;
       changes.delete(conn.id);
@@ -418,8 +441,27 @@ export function createLive({ store, demo = false, together = true, times = {}, l
     conn.send({ t: "refused", problem: `Somebody else is ${name}.${other ? ` ${other} is free.` : " Pick another."}`, other });
   }
 
+  // The stars somebody could use now, with the ones from this trip.
+  const starsOf = (conn, trip) => (conn.player.stars ?? 0) + earned(trip.game.score, trip.game.seed) - trip.lived;
+
+  // The comet is lost. Whoever has a star may carry on, and has a moment to say so.
+  async function lost(conn, trip) {
+    if (trip.lived >= MOST_LIVES || !trip.game.score || starsOf(conn, trip) < 1) return finish(conn, trip);
+    scored(conn, trip.game.score);
+    sit(conn);
+    unask(conn);
+    conn.asked = setTimeout(() => conn.then(() => conn.trip === trip && trip.result && finish(conn, trip)), T.ask);
+    conn.send({ t: "ask", game: conn.game.id, stars: starsOf(conn, trip) });
+  }
+
+  function unask(conn) {
+    clearTimeout(conn.asked);
+    conn.asked = null;
+  }
+
   async function finish(conn, trip) {
     const { score } = trip.result;
+    unask(conn);
     conn.flown = conn.resting = true;
     // The trip may have ended or been given up on another connection. So it is written
     // down before anybody sees the score, and today's place is known after that.
@@ -472,6 +514,8 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       busyAt: now(),
       flownAt: 0,
       heardAt: now(),
+      asked: null, // runs out if a lost trip isn't carried on
+      moving: false, // to another connection, which we asked for
       strikes: 0,
       tokens: L.burst,
       filledAt: now(),
@@ -502,6 +546,9 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       })
       .catch(failed);
 
+    conn.bar = bar;
+    conn.then = (act) => (work = work.then(act).catch(failed));
+
     function failed(error) {
       log("Orrery live:", error);
       bar(1011, "The live game can't be reached");
@@ -529,7 +576,11 @@ export function createLive({ store, demo = false, together = true, times = {}, l
 
     // The next connection may be to another server, which has to know the trip by then.
     const carry = async () => {
-      if (!together && conn.trip) await store.hold(conn.game.id, conn.trip.releases, conn.trip.now);
+      conn.moving = true;
+      if (!together && conn.trip) {
+        const { releases, now: step, lives, lived } = conn.trip;
+        await store.hold(conn.game.id, releases, step, lives.slice(0, lived));
+      }
     };
     const turn =
       T.turn &&
@@ -550,6 +601,13 @@ export function createLive({ store, demo = false, together = true, times = {}, l
           .then(async () => {
             conns.delete(conn);
             if (conn.player) {
+              // Nobody is there to carry on, so the trip ends with what it has.
+              if (conn.trip?.result && !conn.moving) {
+                const { trip } = conn;
+                conn.trip = null;
+                unask(conn);
+                if (await store.finish(conn.game.id, conn.player.id, trip.result)) scored(conn, trip.result.score);
+              }
               sit(conn, { state: "disconnected" });
               await park(conn).catch((error) => log("Orrery live, leaving:", error));
               await flush();

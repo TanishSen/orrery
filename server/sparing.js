@@ -1,7 +1,7 @@
 // Stands between the live server and its store, and asks the store as little as it
 // can. A database that bills every command is then only used to learn who somebody
-// is, to give out a name, to write down a score that reaches the board, and to read
-// the board about once a minute. Everything else stays in this process.
+// is, to give out a name, to write down life stars and a score that reaches the board, and to
+// read the board about once a minute. Everything else stays in this process.
 //
 // It is for scores alone. Who is playing right now isn't shared between servers, so
 // it goes with `together: false` in server/live.js.
@@ -66,9 +66,9 @@ export function createSparingStore(store, { now = Date.now } = {}) {
   async function tell(id) {
     const player = players.get(id);
     if (!player) return null;
-    const { name, best, planets } = player;
+    const { name, best, planets, stars = 0 } = player;
     const rank = (await board()).findIndex((p) => p.id === id) + 1 || null;
-    return { id, name, best, planets, trips: 0, catches: 0, grazes: 0, leaps: 0, rank, today: 0, rankToday: null };
+    return { id, name, best, planets, trips: 0, catches: 0, grazes: 0, leaps: 0, stars, rank, today: 0, rankToday: null };
   }
 
   const player = async (id) => {
@@ -87,7 +87,12 @@ export function createSparingStore(store, { now = Date.now } = {}) {
 
     async find(token) {
       const known = tokens.get(token);
-      if (known && known.until > now() && players.has(known.id)) return tell(known.id);
+      if (known && known.until > now() && players.has(known.id)) {
+        // Another server may have counted some since.
+        const stars = await store.stars(known.id);
+        Object.assign(players.get(known.id) ?? {}, { stars });
+        return tell(known.id);
+      }
       return know(await store.find(token), token);
     },
     register: async (who) => know(await store.register(who), who.token),
@@ -109,7 +114,7 @@ export function createSparingStore(store, { now = Date.now } = {}) {
 
     async openTrip({ id, seed, at }) {
       sweep();
-      trips.set(id, { id, seed, at, player: null, releases: [], step: 0, done: false, score: null, until: now() + TRIP_LIFE });
+      trips.set(id, { id, seed, at, player: null, releases: [], lives: [], step: 0, done: false, score: null, until: now() + TRIP_LIFE });
     },
 
     // A trip this server doesn't know may have begun on another one.
@@ -127,28 +132,30 @@ export function createSparingStore(store, { now = Date.now } = {}) {
       }
       if (trip.done || (trip.player && trip.player !== who)) return null;
       if (!trip.player) Object.assign(trip, { player: who, wide, start, begun: now(), until: now() + TRIP_LIFE });
-      return { ...trip, releases: [...trip.releases] };
+      return { ...trip, releases: [...trip.releases], lives: [...trip.lives] };
     },
 
     // Its connection ends in the middle, so it may go on at another server.
-    async hold(id, releases, step) {
+    async hold(id, releases, step, lives = []) {
       const trip = trips.get(id);
       if (!trip?.player || trip.done) return;
-      if (step > trip.step || (step === trip.step && releases.length > trip.releases.length)) Object.assign(trip, { releases: [...releases], step });
+      if (step > trip.step || (step === trip.step && releases.length > trip.releases.length)) Object.assign(trip, { releases: [...releases], step, lives: [...lives] });
       if (trip.heldAt === trip.step) return;
       trip.moved = true;
       await store.keepTrip(trip);
       trip.heldAt = trip.step;
     },
 
-    // Only a score that reaches the board is written down.
-    async finish(id, who, { score, planets }) {
+    // Only life stars and a score that reaches the board are written down.
+    async finish(id, who, { score, planets, stars = 0 }) {
       const trip = trips.get(id);
       if (!trip || trip.done || trip.player !== who) return null;
       trip.done = true; // at once, so that it can't count twice
       try {
         const me = await player(who);
         if (!me) return null;
+        // It may have been flown to its end on another server as well.
+        if (trip.moved && !(await store.claim(id, score))) return null;
         if (score > me.best) {
           const top = await board();
           if (top.length < SHOWN || score > top.at(-1).score) {
@@ -160,12 +167,19 @@ export function createSparingStore(store, { now = Date.now } = {}) {
           }
           Object.assign(me, { best: score, planets });
         }
+        if (stars) {
+          const left = await store.addStars(who, stars);
+          if (left === null) {
+            players.delete(who);
+            return null;
+          }
+          me.stars = left;
+        }
         trip.score = score;
       } catch (error) {
         trip.done = false;
         throw error;
       }
-      if (trip.moved) await store.drop(id).catch(() => {});
       return tell(who);
     },
 

@@ -1,6 +1,6 @@
 import { createBoard } from "./board.js";
 import { createBuzz } from "./buzz.js";
-import { STEP, createGame, release, shouldRelease, step, takeOver } from "./engine.js";
+import { STEP, carryOn, createGame, release, shouldRelease, step, takeOver } from "./engine.js";
 import { nextFigure } from "./figures.js";
 import { createLive } from "./live.js";
 import { LONGEST, nameProblem, tidyName } from "./names.js";
@@ -10,6 +10,7 @@ import { headingOf, replay } from "./replay.js";
 import { createSound } from "./sound.js";
 import { SKIES } from "./skies.js";
 import { loadStones } from "./sphere.js";
+import { MOST_LIVES, earned, starsOf } from "./stars.js";
 import { View } from "./view.js";
 
 const $ = (id) => document.getElementById(id);
@@ -65,7 +66,7 @@ function show(next) {
 
 function newGame(demo) {
   // The server hands out the seeds, so a game that counts can't be practised first.
-  run = { seed: live.ticket?.seed ?? Math.floor(Math.random() * 2 ** 31), wide: view.wide, start: -1, releases: [] };
+  run = { seed: live.ticket?.seed ?? Math.floor(Math.random() * 2 ** 31), wide: view.wide, start: -1, releases: [], lives: [] };
   steps = 0;
   game = createGame({ seed: run.seed, heading: headingOf(run.wide), demo });
   view.reset();
@@ -147,8 +148,59 @@ function begin() {
   verdict = null;
   live.begin(run, steps);
   setScore(0);
+  showStars();
   show("play");
   document.activeElement?.blur();
+}
+
+// The life stars that could be used now. The server has the last word on them.
+const starsNow = () => (live.me?.stars ?? 0) + earned(game.score, game.seed) - run.lives.length;
+const counts = () => live.follows(run) && ["live", "demo"].includes(live.status);
+
+function showStars() {
+  const el = $("stars");
+  if (!el) return;
+  view.starry = counts(); // whether to mark the planet that brings the next one
+  const n = counts() ? starsNow() : 0;
+  const text = n > 0 ? `★ ${n}` : "";
+  if (el.textContent === text) return;
+  const more = text && !el.hidden;
+  el.textContent = text;
+  el.hidden = !text;
+  el.setAttribute("aria-label", starsOf(Math.max(0, n)));
+  if (text && !quiet.matches) el.animate([{ transform: `scale(${more ? 1.3 : 0.6})` }, { transform: "scale(1)" }], { duration: 480, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+}
+
+// The comet is lost. Somebody with a star is asked whether to carry on.
+const ASK = 10_000;
+let asking = null; // { until }
+let lostStep = 0; // when the comet was lost
+function ask() {
+  if (!$("ask") || !game.score || run.lives.length >= MOST_LIVES || !counts() || starsNow() < 1) return end();
+  asking = { until: performance.now() + ASK };
+  page.toggleAttribute("data-asking", true);
+  const n = starsNow();
+  $("ask-stars").textContent = `You have ${starsOf(n)}. Use one to go on from your last planet with your ${game.score} points.`;
+  $("ask-left").getAnimations().forEach((a) => a.cancel());
+  $("ask-left").animate([{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }], { duration: ASK, fill: "forwards" });
+  setTimeout(() => asking && $("carry").focus({ preventScroll: true }), 700); // not under a finger still on the space key
+}
+
+function answer(yes) {
+  if (!asking) return;
+  asking = null;
+  page.toggleAttribute("data-asking", false);
+  document.activeElement?.blur();
+  if (yes && counts() && carryOn(game)) {
+    steps = lostStep;
+    run.lives.push(steps);
+    owed = 0;
+    view.carryOn();
+    live.progress(run, steps);
+    return showStars();
+  }
+  live.done(run);
+  end();
 }
 
 function end() {
@@ -196,6 +248,8 @@ function tellPlace() {
   } else if (verdict) text = `${verdict.reason ?? "That trip could not be checked."} It stays on this device.`;
   else if (!live.follows(run)) text = `${name} is number ${here} on this device.`;
   else if (live.status !== "live" && live.status !== "demo") text = "This trip will count when you are connected again.";
+  const stars = verdict?.me?.stars;
+  if (stars) text = `${text} You have ${starsOf(stars)}.`.trim();
   $("place").textContent = text;
 }
 
@@ -207,6 +261,7 @@ live.on("status", (status) => {
 live.on("me", (me) => {
   panel.me = me;
   board.know(me, name);
+  if ($("tip")) $("tip").textContent = me?.stars ? `You have ${starsOf(me.stars)}.` : "About 30 points earn a life star.";
   if (mode !== "play" && me) best = Math.max(best, me.best);
 });
 live.on("live", (view) => panel.show(view));
@@ -222,6 +277,14 @@ live.on("ticket", ({ seed }) => {
   lift();
 });
 live.on("forgotten", forgetHere);
+// The game has new rules, so this page is too old to count. It gets the new one once.
+live.on("old", () => {
+  try {
+    if (mode !== "title" || Date.now() - (sessionStorage.getItem("orrery.renewed") ?? 0) < 60_000) return;
+    sessionStorage.setItem("orrery.renewed", Date.now());
+    location.reload();
+  } catch {}
+});
 
 function forgetHere() {
   best = 0;
@@ -233,6 +296,12 @@ function forgetHere() {
 function judge(answer) {
   if (answer.run !== run) return;
   verdict = answer;
+  // The server didn't wait any longer, or the line was lost.
+  if (asking) {
+    asking = null;
+    page.toggleAttribute("data-asking", false);
+    return end();
+  }
   if (mode === "over") tellPlace();
 }
 
@@ -265,13 +334,14 @@ function setScore(value) {
 }
 
 function pause(value) {
-  if (value === paused || (value && mode !== "play")) return;
+  if (value === paused || (value && (mode !== "play" || asking))) return;
   paused = value;
   page.toggleAttribute("data-paused", paused);
 }
 
 // The one control. What it does depends on where you are.
 function press() {
+  if (asking) return;
   if (paused) return pause(false);
   if (mode === "play") {
     if (release(game)) {
@@ -294,10 +364,14 @@ function advance(dt) {
         view.caught(event, game.at);
         if (mode === "play") {
           setScore(game.score);
+          showStars();
+          const before = earned(game.score - event.points, game.seed);
+          if (counts() && earned(game.score, game.seed) > before) view.starred(event.planet);
           sound.caught(game.catches, event.graze);
           buzz.caught(event.graze);
         }
       }
+      if (event.type === "lost") lostStep = steps;
       if (mode === "play") live.progress(run, steps);
     }
   }
@@ -313,14 +387,15 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000 || 0);
   last = now;
   if (resized) fit(); // just before drawing, so the sky never blinks
-  if (!paused) {
+  if (asking && now > asking.until) answer(false);
+  if (!paused && !asking) {
     // Behind the title, hold still for people who ask for less motion.
     if (mode !== "title" || !quiet.matches) {
       advance(dt);
       view.track(game, dt);
     }
     // Watch the comet go for a moment before the score comes up.
-    if (mode === "play" && view.lostFor > 0.7) end();
+    if (mode === "play" && view.lostFor > 0.7) ask();
     view.draw(game, mode, dt);
     if (view.sky !== around) paintAround(view.sky);
     panel.follow(view.onScreen(game.comet));
@@ -388,6 +463,8 @@ $("forget").addEventListener("click", () => {
   $("privacy").close();
   $("say").textContent = "You have been forgotten.";
 });
+$("carry")?.addEventListener("click", () => answer(true));
+$("stop")?.addEventListener("click", () => answer(false));
 $("resume").addEventListener("click", () => pause(false));
 $("sound").addEventListener("click", (event) => {
   // After a mouse click, give the space key back to the comet.

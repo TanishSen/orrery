@@ -4,6 +4,7 @@ import { TURNS, aim } from "./engine.js";
 import { MOST, along, figure, measure } from "./figures.js";
 import { SKIES, skyAt } from "./skies.js";
 import { Sphere } from "./sphere.js";
+import { starPlanet } from "./stars.js";
 import { STONES } from "./stones.js";
 
 const TAU = Math.PI * 2;
@@ -33,6 +34,7 @@ export class View {
     this.wordsTop = 0; // where the words start, on a tall screen
     this.boardWidth = 0; // room kept for the top players, on a wide one
     this.time = 0;
+    this.starry = false; // whether this trip can earn life stars
     this.camera = null;
     this.stars = makeStars();
     this.glow = makeGlow();
@@ -99,6 +101,14 @@ export class View {
       run: 0, // how far the comet has gone round it
     };
     this.trail = [];
+  }
+
+  // A lost comet is back on its ring, and the way it was lost is forgotten.
+  carryOn() {
+    this.lostFor = 0;
+    this.trail = [];
+    if (this.leg) this.route = this.route.filter((leg) => leg !== this.leg);
+    this.leg = null;
   }
 
   clearRoute() {
@@ -179,6 +189,11 @@ export class View {
       const p = event.planet;
       this.notes.push({ text: `${text} +${event.points - 1}`, planet: p, t: 0 });
     }
+  }
+
+  // A planet has just brought a life star.
+  starred(planet) {
+    this.notes.push({ text: "★ Life star", planet, t: 0 });
   }
 
   // Where the action sits: beside the words, or the whole screen while playing.
@@ -472,6 +487,30 @@ export class View {
     }
   }
 
+  // The planet that brings the next life star: gold light, and a star over its ring.
+  drawHalo(p) {
+    const { ctx, s } = this;
+    const beat = this.still ? 0.5 : 0.5 + 0.5 * Math.sin(this.time * 3);
+    const light = ctx.createRadialGradient(p.x, p.y, p.radius * 0.8, p.x, p.y, p.ring);
+    light.addColorStop(0, `rgba(255, 205, 110, ${0.5 + 0.2 * beat})`);
+    light.addColorStop(1, "rgba(255, 190, 90, 0)");
+    ctx.fillStyle = light;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.ring, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = brass(0.9);
+    ctx.lineWidth = 2.5 / s;
+    circle(ctx, p.x, p.y, p.ring);
+    ctx.fillStyle = brass(1);
+    ctx.beginPath();
+    for (let k = 0; k < 10; k++) {
+      const a = -Math.PI / 2 + (k * TAU) / 10;
+      const r = (k % 2 ? 6 : 14) * (1 + 0.12 * beat);
+      ctx.lineTo(p.x + Math.cos(a) * r, p.y - p.ring - 26 + Math.sin(a) * r);
+    }
+    ctx.fill();
+  }
+
   drawPlanet(game, i, mode, dt) {
     const { ctx, s } = this;
     const p = this.spot(game, i);
@@ -493,6 +532,8 @@ export class View {
     if (p.sway) this.drawRail(p);
     if (ahead === 0 && mode !== "over") this.drawDial(game, p);
     else this.drawRing(p, ahead, i, mode);
+    const star = mode === "play" && this.starry && ahead > 0 && i === starPlanet(game);
+    if (star) this.drawHalo(p);
     if (d.pulse < 1) {
       ctx.strokeStyle = brass(0.8 * (1 - d.pulse) ** 2);
       ctx.lineWidth = 1.5 / s;
@@ -522,11 +563,11 @@ export class View {
     if (d.moon) this.drawMoon(p, d, false);
 
     if (mode !== "over" && ahead >= 0 && s > 0.45) {
-      ctx.fillStyle = this.line(ahead === 0 ? 0.6 : 0.85);
+      ctx.fillStyle = star ? brass(1) : this.line(ahead === 0 ? 0.6 : 0.85);
       ctx.font = `italic 500 ${21 / Math.max(1, s * 0.85)}px Cormorant, serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(STONES[d.stone].name, p.x, p.y + p.ring + 40);
+      ctx.fillText(star ? "Life star" : STONES[d.stone].name, p.x, p.y + p.ring + 40);
     }
     ctx.globalAlpha = 1;
   }
