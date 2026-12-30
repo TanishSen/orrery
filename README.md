@@ -75,6 +75,8 @@ browser ◀── today's best, who is here ── every server ◀── one ch
 
 **What it can't stop.** A program that plays the game well, in real time, looks like a person who plays well.
 
+**Scores only.** Live play asks a lot of the database: every change is dozens of commands. With `SCORES_ONLY=1` (or `together: false` and [`server/sparing.js`](server/sparing.js)) the panel is gone, trips are followed in the server's memory, and the database only hears of new players and of scores that reach the ten best. The server still flies every trip again.
+
 The keys in Redis are listed at the top of [`server/redis.js`](server/redis.js). They make themselves, so there is nothing to migrate.
 
 ## Run it
@@ -95,6 +97,7 @@ npm run preview        # redraws the moving picture above
 | Setting | What it does |
 |---|---|
 | `REDIS_URL` | Keeps players in this Redis. With it set, `npm test` checks Redis too, and `npm run crowd` uses two servers. |
+| `SCORES_ONLY` | `1` for the board alone, without live play. |
 | `PORT`, `HOST` | Where to listen. `4173` on this machine only, unless you say otherwise. |
 | `ORIGINS` | Other sites whose pages may connect, with commas between. |
 | `TRUST_PROXY` | `1` behind a proxy that sets `X-Forwarded-For`. |
