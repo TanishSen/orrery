@@ -5,6 +5,7 @@ import { nextFigure } from "./figures.js";
 import { createLive } from "./live.js";
 import { LONGEST, nameProblem, tidyName } from "./names.js";
 import { createPanel, place } from "./panel.js";
+import { PIN, pinProblem } from "./pins.js";
 import { reading } from "./reading.js";
 import { headingOf, replay } from "./replay.js";
 import { createSound } from "./sound.js";
@@ -50,6 +51,7 @@ let run; // what the player did, so the game can be flown again. See replay.js
 let steps = 0; // since the game began, counting the demo before it
 let flight; // how the last trip went
 let name = tidyName(store.get("name"));
+let known = store.get("known"); // what the server last called this player
 
 const board = createBoard(store);
 const buzz = createBuzz(store);
@@ -103,18 +105,30 @@ function rename(value) {
 
 function complain(problem) {
   $("name-problem").textContent = problem;
+  if (!problem) claimed = "";
+  offerWho();
   if (problem) $("name").setAttribute("aria-invalid", "true");
   else $("name").removeAttribute("aria-invalid");
   measure();
 }
 
 // The name belongs to somebody else. Offers another, if there is one.
+let claimed = ""; // a name that is taken, maybe by this very person on another device
 function refuse({ problem, other }) {
   if (mode !== "title") home();
+  const asked = name;
   rename(live.me?.name ?? "");
   if (other) $("name").value = other;
+  if (other !== undefined) claimed = asked;
   complain(problem);
   $("name").focus();
+}
+
+// The small button over the name: the profile, or the way in with a PIN.
+function offerWho() {
+  if (!$("who")) return;
+  $("who").hidden = !["live", "demo"].includes(live.status);
+  $("who").textContent = claimed ? "That's me" : live.me ? "Profile" : "I have a PIN";
 }
 
 // Nobody flies without a name. The first time, the server has to agree to it.
@@ -257,10 +271,16 @@ live.on("status", (status) => {
   panel.status = status;
   if (status === "offline") board.share(null);
   if (mode === "over") tellPlace();
+  offerWho();
 });
 live.on("me", (me) => {
   panel.me = me;
+  // They have changed their name on another device.
+  if (me && known && me.name !== known && name === known) rename(me.name);
+  if (me && me.name !== known) store.set("known", (known = me.name));
   board.know(me, name);
+  offerWho();
+  if (me && $("profile")?.open) showProfile();
   if ($("tip")) $("tip").textContent = me?.stars ? `You have ${starsOf(me.stars)}.` : "About 30 points earn a life star.";
   if (mode !== "play" && me) best = Math.max(best, me.best);
 });
@@ -289,6 +309,8 @@ live.on("old", () => {
 function forgetHere() {
   best = 0;
   store.set("best", 0);
+  known = null;
+  store.remove("known");
   board.clear();
   rename("");
 }
@@ -463,6 +485,106 @@ $("forget").addEventListener("click", () => {
   $("privacy").close();
   $("say").textContent = "You have been forgotten.";
 });
+// --- The profile, and playing on as the same player on another device --------
+
+function showProfile() {
+  const { me } = live;
+  const facts = [best ? `Best score ${best.toLocaleString("en")}.` : "No score yet.", `${starsOf(me.stars ?? 0)}.`];
+  $("profile-facts").textContent = facts.join(" ");
+  $("pin-label").textContent = me.pin ? "New PIN" : `PIN, ${PIN} digits`;
+  $("pin-note").textContent = me.pin
+    ? "On another device, choose “I have a PIN” and type your name and PIN. A new PIN signs out your other devices."
+    : `Set a PIN to play as ${me.name} on your other devices too. Don't use one you have for anything else, like your bank or phone. Remember it, because it can't be sent to you.`;
+  $("sign-out").hidden = !me.pin;
+}
+
+function tellIn(form, problem, said = "") {
+  const field = form.querySelector("[aria-describedby]");
+  form.querySelector(".problem").textContent = problem ?? "";
+  $("profile-said").textContent = said;
+  if (problem) {
+    field.setAttribute("aria-invalid", "true");
+    field.focus();
+  } else field.removeAttribute("aria-invalid");
+}
+
+// One question to the server at a time from each form.
+function onSubmit(form, act) {
+  let busy = false;
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    busy = true;
+    form.toggleAttribute("data-busy", true);
+    try {
+      await act(form);
+    } finally {
+      busy = false;
+      form.toggleAttribute("data-busy", false);
+    }
+  });
+  form?.addEventListener("input", () => tellIn(form));
+}
+
+$("who")?.addEventListener("click", () => {
+  if (live.me && !claimed) {
+    $("new-name").value = live.me.name;
+    $("new-pin").value = "";
+    tellIn($("rename-form"));
+    tellIn($("pin-form"));
+    showProfile();
+    return $("profile").showModal();
+  }
+  const { me } = live;
+  $("signin-name").value = claimed || name;
+  $("signin-pin").value = "";
+  $("signin-warning").textContent = me && !me.pin ? `This device plays as ${me.name} now. ${me.name} has no PIN, so you can't go back to that player.` : "";
+  tellIn($("signin-form"));
+  $("signin").showModal();
+  if ($("signin-name").value) $("signin-pin").focus();
+});
+
+onSubmit($("rename-form"), async (form) => {
+  const wish = tidyName($("new-name").value);
+  const problem = nameProblem(wish);
+  if (problem) return tellIn(form, problem);
+  if (!["live", "demo"].includes(live.status)) return tellIn(form, "You are not connected now. Try again in a moment.");
+  const answer = await live.join(wish);
+  if (answer.problem) return tellIn(form, answer.problem);
+  if (answer.offline) return tellIn(form, "The connection was lost. Your name changes as soon as it is back.");
+  complain("");
+  rename(wish);
+  tellIn(form, "", `You are ${wish} now.`);
+});
+
+onSubmit($("pin-form"), async (form) => {
+  const pin = $("new-pin").value.trim();
+  const problem = pinProblem(pin) || (await live.setPin(pin)).problem;
+  if (problem) return tellIn(form, problem);
+  $("new-pin").value = "";
+  tellIn(form, "", "Your PIN is saved.");
+});
+
+onSubmit($("signin-form"), async (form) => {
+  const { me, problem } = await live.signIn($("signin-name").value, $("signin-pin").value.trim());
+  $("signin-pin").value = "";
+  if (problem) return tellIn(form, problem);
+  best = me.best;
+  store.set("best", best);
+  board.clear();
+  rename(me.name);
+  complain("");
+  $("signin").close();
+  $("say").textContent = `You are playing as ${me.name}.`;
+});
+
+$("sign-out")?.addEventListener("click", () => {
+  if (!live.signOut()) return tellIn($("pin-form"), "You are not connected now. Try again in a moment.");
+  forgetHere();
+  $("profile").close();
+  $("say").textContent = "You are signed out on this device.";
+});
+
 $("carry")?.addEventListener("click", () => answer(true));
 $("stop")?.addEventListener("click", () => answer(false));
 $("resume").addEventListener("click", () => pause(false));

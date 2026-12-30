@@ -187,7 +187,58 @@ h1 {
   border-color: #ffb39c;
 }
 
-.words .problem {
+.line-up {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+}
+
+#who {
+  position: relative;
+  flex: none;
+  padding: 0;
+  font-size: 15px;
+  color: var(--brass-light);
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Easier to hit than it looks. */
+#who::after {
+  content: "";
+  position: absolute;
+  inset: -12px -8px;
+}
+
+.entry.stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.entry.stacked button {
+  justify-self: start;
+  margin-top: 8px;
+}
+
+.entry[data-busy] button {
+  opacity: 0.6;
+}
+
+:is(#profile, #signin) .prose {
+  width: min(25em, 100vw - 2 * var(--edge));
+}
+
+dialog p:empty {
+  display: none;
+}
+
+#profile-said {
+  color: var(--brass-light);
+}
+
+:is(.words, .prose) .problem {
   grid-column: 1 / -1;
   font-size: 15px;
   color: #ffc4b2;

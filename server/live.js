@@ -10,10 +10,12 @@
 
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { nameId, tidyName } from "../src/names.js";
+import { pinProblem } from "../src/pins.js";
 import { HOUR, MOST_RELEASES, Trip, isLives, isStart } from "../src/replay.js";
 import { MOST_LIVES, earned } from "../src/stars.js";
 import { freeName, nameTrouble } from "./names.js";
-import { NOBODY, TRIP_LIFE, dayOf } from "./rules.js";
+import { matches, scramble } from "./pins.js";
+import { DAY, NOBODY, TRIP_LIFE, dayOf } from "./rules.js";
 
 export const VERSION = 2; // goes up when the rules of flight change. src/live.js has the same
 export const LARGEST = 64 * 1024; // of one message, in bytes. A long trip is about 20 KB
@@ -38,6 +40,9 @@ const LIMITS = {
   visits: 60, // connections a minute from one address
   joins: 20, // new players in ten minutes from one address
   renames: 6, // new names in ten minutes for one player
+  pins: 5, // new PINs in ten minutes for one player
+  signins: 15, // PINs tried in ten minutes from one address
+  tries: 10, // wrong PINs in a day for one player, from anywhere
   burst: 40, // messages at once from one connection
   each: 15, // and how many more it may send each second
 };
@@ -298,7 +303,8 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       if (conn.greeted) return;
       // A page from before the rules changed would fly trips that don't add up here.
       if (rules !== VERSION) return conn.bar(4002, "Another version");
-      conn.player = typeof token === "string" ? await store.find(hash(token)) : null;
+      conn.token = typeof token === "string" ? hash(token) : null;
+      conn.player = conn.token ? await store.find(conn.token) : null;
       const { game: next, over } = await keep(conn, game);
       if (conn.player) news.push({ kind: "join", id: conn.player.id, name: conn.player.name });
       if (conn.player) sit(conn, { fresh: true });
@@ -333,11 +339,61 @@ export function createLive({ store, demo = false, together = true, times = {}, l
         const player = await store.register({ id: randomBytes(9).toString("base64url"), token: hash(token), name: tidy, nameId: nameId(tidy) });
         if (!player) return refuseTaken(conn, tidy);
         conn.player = player;
+        conn.token = hash(token);
         news.push({ kind: "join", id: player.id, name: player.name });
       }
       conn.busyAt = now();
       sit(conn, { fresh: true });
       conn.send({ t: "joined", me: conn.player, token });
+    },
+
+    // Sets the PIN that lets them in on another device. All other devices are signed out,
+    // in case somebody else knew the old one.
+    async pin(conn, { pin }) {
+      if (!conn.player) return;
+      const problem =
+        pinProblem(pin) || ((await store.tooMany("pins", conn.player.id, L.pins, 600)) && "That is a lot of PINs. Try again in ten minutes.");
+      if (problem) return conn.send({ t: "pin", problem });
+      const player = await store.setPin(conn.player.id, await scramble(pin), conn.token);
+      if (!player) return conn.send({ t: "pin", problem: "This device was signed out. Load the page again." });
+      conn.player = player;
+      for (const other of conns) if (other.player?.id === player.id && other.token !== conn.token) other.socket.close(4003, "Signed out");
+      conn.send({ t: "pin", me: player });
+    },
+
+    // Somebody who already plays, on a new device. The name is no secret, so only the PIN
+    // counts, and there are few tries at it.
+    async signin(conn, { name, pin }) {
+      if (!conn.greeted || conn.trip) return;
+      const no = (problem) => conn.send({ t: "signin", problem });
+      if (typeof name !== "string" || typeof pin !== "string" || !/^[0-9]{6}$/.test(pin)) return no("Type your name and the 6 digits of your PIN.");
+      if (await store.tooMany("signin", conn.address, L.signins, 600)) return no("Too many tries from here. Try again in ten minutes.");
+      const found = await store.pinOf(nameId(name));
+      // Counted before it is checked, so that many at once don't slip through.
+      if (found && (await store.tries(found.id, DAY / 1000)) > L.tries) return no("Too many wrong PINs for this name today. Try again tomorrow.");
+      const right = await matches(pin, found?.pin);
+      const token = randomBytes(32).toString("base64url");
+      const player = found && right ? await store.signIn(found.id, found.pin, hash(token)) : null;
+      if (!player) return no("That name and PIN don't go together.");
+      await store.forgive(player.id);
+      await stepOut(conn);
+      conn.player = player;
+      conn.token = hash(token);
+      conn.busyAt = now();
+      sit(conn, { fresh: true });
+      conn.send({ t: "signin", me: player, token });
+    },
+
+    // Only for somebody who can come back.
+    async signout(conn) {
+      if (!conn.player?.pin || conn.trip) return;
+      const { token } = conn;
+      const { id } = conn.player;
+      await stepOut(conn);
+      await store.signOut(id, token);
+      for (const other of conns) if (other !== conn && other.token === token) other.socket.close(4003, "Signed out");
+      conn.token = null;
+      conn.send({ t: "forgotten", next: await issue(conn) });
     },
 
     async start(conn, { game, wide, start }) {
@@ -374,6 +430,8 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       if (now() - conn.game.begun > LIFE) return (await ended(conn)) || giveUp(conn, "That trip was open for too long.");
       const carries = lives.length > trip.lives.length;
       if (trip.result && !carries) return; // it waits for an answer
+      if (carries) await countStars(conn);
+      if (conn.trip !== trip) return;
       const known = trip.releases.length;
       if (from > known) return conn.send({ t: "again", game });
       const more = releases.slice(known - from);
@@ -441,11 +499,26 @@ export function createLive({ store, demo = false, together = true, times = {}, l
     conn.send({ t: "refused", problem: `Somebody else is ${name}.${other ? ` ${other} is free.` : " Pick another."}`, other });
   }
 
+  // Whoever was playing here isn't any more, but keeps everything.
+  async function stepOut(conn) {
+    if (!conn.player) return;
+    sit(conn, { state: "disconnected" });
+    await flush();
+    Object.assign(conn, { player: null, score: 0, marks: 0, scoredAt: 0, flown: false, resting: false, rank: "" });
+  }
+
+  // They may have used one on another device since.
+  async function countStars(conn) {
+    if (conn.player.stars) conn.player = { ...conn.player, stars: await store.stars(conn.player.id) };
+  }
+
   // The stars somebody could use now, with the ones from this trip.
   const starsOf = (conn, trip) => (conn.player.stars ?? 0) + earned(trip.game.score, trip.game.seed) - trip.lived;
 
   // The comet is lost. Whoever has a star may carry on, and has a moment to say so.
   async function lost(conn, trip) {
+    if (trip.lived < MOST_LIVES && trip.game.score) await countStars(conn);
+    if (conn.trip !== trip) return;
     if (trip.lived >= MOST_LIVES || !trip.game.score || starsOf(conn, trip) < 1) return finish(conn, trip);
     scored(conn, trip.game.score);
     sit(conn);
@@ -503,6 +576,7 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       address: "", // a hash, and only while it's needed to count
       greeted: false,
       player: null,
+      token: null, // a hash of the secret they came with
       game: null, // the seed they were given
       trip: null, // the game being flown
       day: "",

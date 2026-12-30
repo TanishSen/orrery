@@ -21,7 +21,7 @@ When you miss, the planets you reached or leapt past leave the chart and make a 
 
 A trip also earns life stars: the first at a score between 26 and 34, different every time, then at 60, at 90 and every 30 after that. The planet that brings the next one glows gold. When the comet is lost, one star lets you carry on from your last planet, once in each trip. Stars you don't use are kept for later trips.
 
-Pick a name on the title screen and you are in. A small panel of glass at the top shows who is playing right now and the five best players of the day, and it moves as they fly. The board on the title screen keeps the ten best of all time.
+Pick a name on the title screen and you are in. To go on as the same player on another device, set a 6-digit PIN in your profile and sign in there with your name and PIN. The PIN is kept as a salted scrypt hash, and ten wrong ones in a day shut the door until the next. A small panel of glass at the top shows who is playing right now and the five best players of the day, and it moves as they fly. The board on the title screen keeps the ten best of all time.
 
 ## How it works
 
@@ -36,6 +36,7 @@ It is plain JavaScript on a canvas, with no framework and no build step.
 | [`src/view.js`](src/view.js) | Draws the chart and moves the camera. |
 | [`src/figures.js`](src/figures.js) | Knows where each planet goes at the end, for any number of planets. |
 | [`src/stars.js`](src/stars.js) | When a trip earns a life star. |
+| [`src/pins.js`](src/pins.js), [`server/pins.js`](server/pins.js) | Which PINs will do, and how they are kept. |
 | [`src/replay.js`](src/replay.js) | Flies a finished game again from the moments you let go. |
 | [`src/maths.js`](src/maths.js) | Sines and roots that come out the same in every browser and on the server. |
 | [`src/live.js`](src/live.js) | The line to the live server, and what to do when it drops. |

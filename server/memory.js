@@ -2,7 +2,7 @@
 // that may forget. server/redis.js does the same for many servers at once.
 
 import { randomBytes } from "node:crypto";
-import { KEEP, NOBODY, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
+import { DEVICES, KEEP, NOBODY, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
 
 const byValue = (a, b) => b.value - a.value || (a.id < b.id ? 1 : -1);
 
@@ -45,7 +45,8 @@ export function createMemoryStore({ now = Date.now } = {}) {
     const player = players.get(id);
     if (!player) return;
     if (names.get(player.nameId) === id) names.delete(player.nameId);
-    tokens.delete(player.token);
+    for (const [token, owner] of tokens) if (owner === id) tokens.delete(token);
+    counts.delete(`pin ${id}`);
     players.delete(id);
     seats.delete(id);
     if (scores().delete(id) || player.best) boards++;
@@ -64,10 +65,10 @@ export function createMemoryStore({ now = Date.now } = {}) {
 
   function about(id) {
     if (!players.has(id)) return null;
-    const { name, best, planets, trips, catches, grazes, leaps, stars } = players.get(id);
+    const { name, best, planets, trips, catches, grazes, leaps, stars, pin } = players.get(id);
     const list = ranked();
     return {
-      id, name, best, planets, trips, catches, grazes, leaps, stars,
+      id, name, best, planets, trips, catches, grazes, leaps, stars, pin: Boolean(pin),
       rank: place(ever(), id),
       today: Math.floor(scores().get(id) ?? 0),
       rankToday: place(list, id),
@@ -87,7 +88,7 @@ export function createMemoryStore({ now = Date.now } = {}) {
     // Gives a new player their name. Returns null when somebody else has it.
     async register({ id, token, name, nameId }) {
       if (names.has(nameId)) return null;
-      players.set(id, { id, token, name, nameId, best: 0, planets: 0, trips: 0, catches: 0, grazes: 0, leaps: 0, stars: 0, seen: now() });
+      players.set(id, { id, name, nameId, best: 0, planets: 0, trips: 0, catches: 0, grazes: 0, leaps: 0, stars: 0, seen: now() });
       tokens.set(token, id);
       names.set(nameId, id);
       return about(id);
@@ -102,6 +103,45 @@ export function createMemoryStore({ now = Date.now } = {}) {
       if (player.best) boards++;
       return about(id);
     },
+
+    // Keeps a scrambled PIN, and signs the player out everywhere but on this device.
+    async setPin(id, pin, token) {
+      if (!players.has(id) || tokens.get(token) !== id) return null;
+      for (const [other, owner] of tokens) if (owner === id && other !== token) tokens.delete(other);
+      players.get(id).pin = pin;
+      return about(id);
+    },
+
+    // The scrambled PIN of whoever has this name, or null.
+    async pinOf(nameId) {
+      const { id, pin } = players.get(names.get(nameId)) ?? {};
+      return pin ? { id, pin } : null;
+    },
+
+    // Nothing happens if the PIN was changed just now.
+    async signIn(id, pin, token) {
+      if (!pin || players.get(id)?.pin !== pin) return null;
+      tokens.set(token, id);
+      const mine = [...tokens].filter(([, owner]) => owner === id);
+      for (const [old] of mine.slice(0, -(DEVICES + 1))) tokens.delete(old);
+      return about(id);
+    },
+
+    async signOut(id, token) {
+      if (tokens.get(token) === id) tokens.delete(token);
+    },
+
+    // How many life stars a player has, or null if the token isn't theirs any more.
+    async check(token, id) {
+      return tokens.get(token) === id ? { stars: players.get(id).stars } : null;
+    },
+
+    // Counts tries at a PIN, until `forgive`.
+    async tries(id, seconds) {
+      await store.tooMany("pin", id, 0, seconds);
+      return counts.get(`pin ${id}`).n;
+    },
+    forgive: async (id) => void counts.delete(`pin ${id}`),
 
     // Whoever is listening is told, so that nobody stays signed in as them.
     async forget(id) {
@@ -176,7 +216,7 @@ export function createMemoryStore({ now = Date.now } = {}) {
       if (!player) return false;
       if (score > player.best) {
         Object.assign(player, { best: score, planets, value: rankEver(score, now()) });
-        boards++;
+        if (place(ever(), id) <= SHOWN) boards++;
       }
       return true;
     },

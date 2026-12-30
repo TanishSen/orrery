@@ -66,9 +66,9 @@ export function createSparingStore(store, { now = Date.now } = {}) {
   async function tell(id) {
     const player = players.get(id);
     if (!player) return null;
-    const { name, best, planets, stars = 0 } = player;
+    const { name, best, planets, stars = 0, pin = false } = player;
     const rank = (await board()).findIndex((p) => p.id === id) + 1 || null;
-    return { id, name, best, planets, trips: 0, catches: 0, grazes: 0, leaps: 0, stars, rank, today: 0, rankToday: null };
+    return { id, name, best, planets, trips: 0, catches: 0, grazes: 0, leaps: 0, stars, pin, rank, today: 0, rankToday: null };
   }
 
   const player = async (id) => {
@@ -88,10 +88,13 @@ export function createSparingStore(store, { now = Date.now } = {}) {
     async find(token) {
       const known = tokens.get(token);
       if (known && known.until > now() && players.has(known.id)) {
-        // Another server may have counted some since.
-        const stars = await store.stars(known.id);
-        Object.assign(players.get(known.id) ?? {}, { stars });
-        return tell(known.id);
+        // Another server may have counted stars since, or signed this device out.
+        const now = await store.check(token, known.id);
+        if (now && players.has(known.id)) {
+          Object.assign(players.get(known.id), now);
+          return tell(known.id);
+        }
+        tokens.delete(token);
       }
       return know(await store.find(token), token);
     },
@@ -102,6 +105,31 @@ export function createSparingStore(store, { now = Date.now } = {}) {
       if (!renamed) return null;
       askedAt = -Infinity;
       return know({ ...renamed, ...players.get(id), name });
+    },
+
+    async setPin(id, pin, token) {
+      const { best = 0, planets = 0 } = players.get(id) ?? {};
+      const player = await store.setPin(id, pin, token);
+      if (!player) return null;
+      for (const [other, known] of tokens) if (known.id === id && other !== token) tokens.delete(other);
+      // From now on every best score is written down, so that other devices know it.
+      if (best > player.best && (await store.record(id, { score: best, planets }))) Object.assign(player, { best, planets });
+      return know(player, token);
+    },
+    pinOf: (nameId) => store.pinOf(nameId),
+    async signIn(id, pin, token) {
+      return know(await store.signIn(id, pin, token), token);
+    },
+    async signOut(id, token) {
+      tokens.delete(token);
+      await store.signOut(id, token);
+    },
+    tries: (id, seconds) => store.tries(id, seconds),
+    forgive: (id) => store.forgive(id),
+    async stars(id) {
+      const stars = await store.stars(id);
+      if (players.has(id)) players.get(id).stars = stars;
+      return stars;
     },
 
     async forget(id) {
@@ -146,7 +174,8 @@ export function createSparingStore(store, { now = Date.now } = {}) {
       trip.heldAt = trip.step;
     },
 
-    // Only life stars and a score that reaches the board are written down.
+    // Only life stars and a score that reaches the board are written down, and every best
+    // score of somebody who may play on other devices.
     async finish(id, who, { score, planets, stars = 0 }) {
       const trip = trips.get(id);
       if (!trip || trip.done || trip.player !== who) return null;
@@ -158,7 +187,7 @@ export function createSparingStore(store, { now = Date.now } = {}) {
         if (trip.moved && !(await store.claim(id, score))) return null;
         if (score > me.best) {
           const top = await board();
-          if (top.length < SHOWN || score > top.at(-1).score) {
+          if (me.pin || top.length < SHOWN || score > top.at(-1).score) {
             if (!(await store.record(who, { score, planets }))) {
               players.delete(who); // forgotten meanwhile
               return null;
