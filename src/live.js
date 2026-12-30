@@ -10,7 +10,7 @@
 //   offline       no server, or none that answers
 //   demo          connected to a server full of pretend players
 
-const VERSION = 2; // as in server/live.js
+const VERSION = 3; // as in server/live.js
 const BEAT = 15_000;
 const LATE = 8_000; // no answer to a beat in this long, and the line is dead
 const GIVE_UP = 12_000; // after this long without a line, say so

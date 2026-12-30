@@ -1,6 +1,6 @@
 // Draws the chart: an engraved sky, stone planets on graduated rings, one comet.
 
-import { TURNS, aim } from "./engine.js";
+import { TURNS, foresee } from "./engine.js";
 import { MOST, along, figure, measure } from "./figures.js";
 import { SKIES, skyAt } from "./skies.js";
 import { Sphere } from "./sphere.js";
@@ -676,17 +676,19 @@ export class View {
   drawAim(game) {
     if (game.phase !== "orbit") return;
     const { ctx, s } = this;
-    const { x, y, heading } = game.comet;
-    const good = aim(game) < 1.05;
-    const next = game.planets[game.at + 1];
-    const reach = good ? Math.hypot(next.x - x, next.y - y) - next.ring * 0.9 : 96;
+    const { x, y } = game.comet;
+    const { points, planet: good } = foresee(game);
+    const reach = good ? Infinity : 96;
     ctx.strokeStyle = good ? brass(1) : this.line(0.5);
     ctx.lineWidth = (good ? 2.4 : 1.6) / s;
     ctx.lineCap = "round";
     ctx.setLineDash([0.1, 9]);
     ctx.beginPath();
-    ctx.moveTo(x + Math.cos(heading) * 16, y + Math.sin(heading) * 16);
-    ctx.lineTo(x + Math.cos(heading) * reach, y + Math.sin(heading) * reach);
+    for (const [u, v] of points) {
+      const far = Math.hypot(u - x, v - y);
+      if (far > reach) break;
+      if (far >= 16) ctx.lineTo(u, v);
+    }
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineCap = "butt";

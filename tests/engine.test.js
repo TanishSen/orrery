@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STEP, TURNS, aim, createGame, difficulty, release, shouldRelease, step, takeOver } from "../src/engine.js";
+import { STEP, TURNS, aim, carryOn, createGame, difficulty, foresee, release, shouldRelease, step, takeOver } from "../src/engine.js";
 
 const TAU = Math.PI * 2;
 
@@ -112,9 +112,10 @@ test("a catch at the edge of the ring is worth one more", () => {
   const scoreFor = (share) => {
     const game = createGame({ seed: 5 });
     const p = game.planets[1];
-    // Fly straight at the planet, off centre by a share of its ring.
+    // Fly past the planet, off centre by a share of its ring, from so near that its
+    // pull can't change much.
     game.phase = "flight";
-    Object.assign(game.comet, { x: p.x - 160, y: p.y + p.ring * share, heading: 0 });
+    Object.assign(game.comet, { x: p.x - 50, y: p.y + p.ring * share, heading: 0 });
     game.planets.splice(2, 2, ...game.planets.slice(2).map((q) => ({ ...q, x: 9999, y: 9999 })));
     return run(game, 3, (g, seen) => !seen.length)[0];
   };
@@ -142,6 +143,107 @@ test("a caught comet never touches the planet", () => {
         assert.ok(distance(g, p) > p.radius + 4, `seed ${seed}, planet ${g.at}`);
       }
     });
+  }
+});
+
+// One planet and a comet flying past it, `side` away from its middle at the nearest.
+function flyby(side) {
+  const game = createGame({ seed: 5 });
+  const [first, p] = game.planets;
+  game.planets = [{ ...first, x: 1e7, y: 1e7, sway: 0 }, p];
+  game.phase = "flight";
+  Object.assign(game.comet, { x: p.x - 400, y: p.y + side, heading: 0 });
+  return { game, p };
+}
+
+test("a planet bends the path of a comet that passes close by, very slightly", () => {
+  const { game, p } = flyby(125);
+  run(game, 3, (g) => g.phase === "flight");
+  const degrees = (-game.comet.heading * 360) / TAU;
+  assert.ok(degrees > 3 && degrees < 10, `${degrees} degrees`);
+  assert.equal(game.at, 0, `planet ${p.n} should not have caught it`);
+});
+
+test("gravity follows Newton's law: twice as far away, a quarter of the pull", () => {
+  const pull = (side) => {
+    const { game, p } = flyby(side);
+    game.comet.x = p.x;
+    const { speed } = game.comet;
+    step(game);
+    return Math.abs(Math.sin(game.comet.heading) * game.comet.speed) / speed;
+  };
+  assert.ok(Math.abs(pull(150) / pull(300) - 4) < 1e-6);
+});
+
+test("a comet gains speed on the way in, and has the same energy all the way", () => {
+  const { game, p } = flyby(125);
+  const start = game.comet.speed;
+  const energy = () => game.comet.speed ** 2 / 2 - (8 * p.radius ** 3) / distance(game, p);
+  const before = energy();
+  let top = 0;
+  run(game, 3, (g) => {
+    top = Math.max(top, g.comet.speed);
+    assert.ok(Math.abs(energy() / before - 1) < 0.002);
+    return g.phase === "flight";
+  });
+  assert.ok(top > start * 1.02);
+});
+
+test("the comet's speed never jumps, not even when it is let go or caught", () => {
+  for (let seed = 1; seed <= 10; seed++) {
+    const game = createGame({ seed });
+    let { speed } = game.comet;
+    run(game, 90, (g) => {
+      if (shouldRelease(g)) release(g);
+      assert.ok(Math.abs(g.comet.speed - speed) < 2, `from ${speed} to ${g.comet.speed}`);
+      speed = g.comet.speed;
+    });
+    assert.ok(game.at > 10);
+  }
+});
+
+test("a comet that carries on goes at the speed of its planet again", () => {
+  const game = createGame({ seed: 5 });
+  release(game);
+  run(game, 8, (g) => g.phase === "flight");
+  assert.equal(game.phase, "lost");
+  assert.notEqual(game.comet.speed, difficulty(0).speed);
+  carryOn(game);
+  assert.equal(game.comet.speed, difficulty(0).speed);
+});
+
+test("the dotted line shows the very path the comet takes", () => {
+  let caught = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    for (const wait of [0.4, 1.1, 1.9, 2.6, 3.3]) {
+      const game = createGame({ seed });
+      run(game, wait);
+      const { points, planet } = foresee(game, 3);
+      release(game);
+      const path = [];
+      const events = run(game, 3, (g, seen) => {
+        if (seen.length) return false;
+        path.push([g.comet.x, g.comet.y]);
+      });
+      const [event] = events;
+      assert.equal(event?.type === "catch" ? event.planet : null, planet);
+      const n = Math.min(path.length, points.length);
+      assert.deepEqual(path.slice(0, n), points.slice(0, n));
+      caught += Boolean(planet);
+    }
+  }
+  assert.ok(caught > 5);
+});
+
+test("a comet that nobody catches is lost in the end", () => {
+  for (let seed = 1; seed <= 40; seed++) {
+    for (const wait of [0.3, 0.9, 1.5, 2.1, 2.7]) {
+      const game = createGame({ seed });
+      run(game, wait);
+      release(game);
+      run(game, 8, (g) => g.phase === "flight");
+      assert.notEqual(game.phase, "flight", `seed ${seed} after ${wait} seconds`);
+    }
   }
 });
 
