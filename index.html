@@ -50,7 +50,10 @@
         <h1 id="heading">Orrery</h1>
         <p>Let the comet go at the right moment and the next planet will catch it.</p>
         <form id="entry" class="entry" novalidate>
-          <label for="name">Your name, for everyone to see</label>
+          <div class="line-up">
+            <label for="name">Your name, for everyone to see</label>
+            <button id="who" type="button" hidden>I have a PIN</button>
+          </div>
           <input id="name" type="text" autocomplete="nickname" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-describedby="name-problem" />
           <button id="play" class="brass" type="submit">Play</button>
           <p id="name-problem" class="problem" role="alert"></p>
@@ -104,12 +107,52 @@
       <form method="dialog"><button class="line">Close</button></form>
     </dialog>
 
+    <dialog id="profile" aria-labelledby="profile-heading">
+      <div class="prose">
+        <h2 id="profile-heading">Your profile</h2>
+        <p id="profile-facts"></p>
+        <form id="rename-form" class="entry" novalidate>
+          <label for="new-name">Name</label>
+          <input id="new-name" type="text" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="done" aria-describedby="rename-problem" />
+          <button class="line" type="submit">Save</button>
+          <p id="rename-problem" class="problem" role="alert"></p>
+        </form>
+        <form id="pin-form" class="entry" novalidate>
+          <label id="pin-label" for="new-pin">PIN, 6 digits</label>
+          <input id="new-pin" type="text" inputmode="numeric" maxlength="6" autocomplete="off" enterkeyhint="done" aria-describedby="pin-problem" />
+          <button class="line" type="submit">Save</button>
+          <p id="pin-problem" class="problem" role="alert"></p>
+        </form>
+        <p id="profile-said" role="status"></p>
+        <p id="pin-note"></p>
+        <button id="sign-out" class="line" type="button" hidden>Sign out on this device</button>
+      </div>
+      <form method="dialog"><button class="line">Close</button></form>
+    </dialog>
+
+    <dialog id="signin" aria-labelledby="signin-heading">
+      <div class="prose">
+        <h2 id="signin-heading">Welcome back</h2>
+        <p>Type your name and your PIN to go on with your score and your life stars. You set the PIN in your profile, on a device you already play on.</p>
+        <form id="signin-form" class="entry stacked" novalidate>
+          <label for="signin-name">Name</label>
+          <input id="signin-name" type="text" autocomplete="username" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="next" />
+          <label for="signin-pin">PIN</label>
+          <input id="signin-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="current-password" enterkeyhint="go" aria-describedby="signin-problem" />
+          <p id="signin-problem" class="problem" role="alert"></p>
+          <button class="brass" type="submit">Sign in</button>
+        </form>
+        <p id="signin-warning"></p>
+      </div>
+      <form method="dialog"><button class="line">Close</button></form>
+    </dialog>
+
     <dialog id="privacy" aria-labelledby="privacy-heading">
       <div class="prose">
         <h2 id="privacy-heading">What Orrery knows</h2>
         <p>The name you pick, your scores and whether you are playing are shown to everyone. Use a nickname if you like. How many life stars you have is kept too, but only you see it.</p>
-        <p>There is no account, no tracking and no advertising. A secret kept in this browser is how the game knows you again. Your internet address is only used, scrambled, to count visits for a few minutes. Nobody else sees it.</p>
-        <p>If you stay away for a year, you are forgotten. You can also be forgotten now: your name, scores, life stars and places on the boards are deleted, and that can't be undone.</p>
+        <p>There is no email address, no tracking and no advertising. A secret kept in this browser is how the game knows you again. If you set a PIN for your other devices, only a scrambled copy of it is kept. Your internet address is only used, scrambled, to count visits for a few minutes. Nobody else sees it.</p>
+        <p>If you stay away for a year, you are forgotten. You can also be forgotten now: your name, PIN, scores, life stars and places on the boards are deleted, and that can't be undone.</p>
         <button id="forget" class="line" type="button">Forget me</button>
         <p id="forget-later" role="status"></p>
       </div>

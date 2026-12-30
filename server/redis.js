@@ -4,6 +4,7 @@
 //
 //   player:<id>     hash    name, best score and totals. Forgotten after a year away
 //   token:<hash>    string  the player a secret belongs to. The secret isn't kept
+//   tokens:<id>     zset    the secrets of a player's other devices, by when they came
 //   name:<name>     string  the player who has a name, or "removed"
 //   trip:<id>       hash    the seed a game was given, when, and to whom, and how far
 //                           the trip had got when its connection ended. Two hours
@@ -17,17 +18,17 @@
 //   salt:<date>     string  mixed into addresses before they are counted
 
 import { randomBytes } from "node:crypto";
-import { DAY, KEEP, NOBODY, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
+import { DAY, DEVICES, KEEP, NOBODY, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
 
 const ABOUT = `
 local function about(id)
-  local p = redis.call('HMGET', K .. 'player:' .. id, 'name', 'best', 'planets', 'trips', 'catches', 'grazes', 'leaps', 'stars')
+  local p = redis.call('HMGET', K .. 'player:' .. id, 'name', 'best', 'planets', 'trips', 'catches', 'grazes', 'leaps', 'stars', 'pin')
   if not p[1] then return nil end
   local best = redis.call('ZREVRANK', K .. 'ever', id)
   local today = redis.call('ZREVRANK', day, id)
   return cjson.encode({
     id = id, name = p[1], best = tonumber(p[2]), planets = tonumber(p[3]), trips = tonumber(p[4]),
-    catches = tonumber(p[5]), grazes = tonumber(p[6]), leaps = tonumber(p[7]), stars = tonumber(p[8] or 0),
+    catches = tonumber(p[5]), grazes = tonumber(p[6]), leaps = tonumber(p[7]), stars = tonumber(p[8] or 0), pin = p[9] and true or false,
     rank = best and best + 1 or cjson.null, rankToday = today and today + 1 or cjson.null,
     today = math.floor(tonumber(redis.call('ZSCORE', day, id) or 0)),
   })
@@ -36,6 +37,8 @@ local function forget(id)
   local p = redis.call('HMGET', K .. 'player:' .. id, 'nameId', 'token')
   if p[1] and redis.call('GET', K .. 'name:' .. p[1]) == id then redis.call('DEL', K .. 'name:' .. p[1]) end
   if p[2] then redis.call('DEL', K .. 'token:' .. p[2]) end
+  for _, token in ipairs(redis.call('ZRANGE', K .. 'tokens:' .. id, 0, -1)) do redis.call('DEL', K .. 'token:' .. token) end
+  redis.call('DEL', K .. 'tokens:' .. id)
   redis.call('DEL', K .. 'player:' .. id)
   redis.call('ZREM', K .. 'here', id)
   redis.call('HDEL', K .. 'seats', id)
@@ -68,6 +71,7 @@ local nameId = redis.call('HGET', K .. 'player:' .. id, 'nameId')
 if not nameId then return nil end
 redis.call('PEXPIRE', K .. 'player:' .. id, A[2])
 redis.call('PEXPIRE', K .. 'token:' .. A[1], A[2])
+redis.call('PEXPIRE', K .. 'tokens:' .. id, A[2])
 redis.call('ZADD', K .. 'seen', A[3], id)
 if redis.call('GET', K .. 'name:' .. nameId) == id then redis.call('PEXPIRE', K .. 'name:' .. nameId, A[2]) end
 return about(id)`,
@@ -93,6 +97,41 @@ redis.call('SET', K .. 'name:' .. A[3], A[1], 'PX', A[4])
 redis.call('HSET', K .. 'player:' .. A[1], 'name', A[2], 'nameId', A[3])
 redis.call('INCR', K .. 'boards')
 return about(A[1])`,
+
+  // id, pin, the token of the device it was set on. All the others are signed out
+  Pin: `
+local player, list = K .. 'player:' .. A[1], K .. 'tokens:' .. A[1]
+if redis.call('GET', K .. 'token:' .. A[3]) ~= A[1] then return nil end
+local first = redis.call('HGET', player, 'token')
+if not first and redis.call('EXISTS', player) == 0 then return nil end
+if first and first ~= A[3] then redis.call('DEL', K .. 'token:' .. first) end
+for _, token in ipairs(redis.call('ZRANGE', list, 0, -1)) do
+  if token ~= A[3] then redis.call('DEL', K .. 'token:' .. token) end
+end
+redis.call('DEL', list)
+redis.call('HSET', player, 'pin', A[2], 'token', A[3])
+return about(A[1])`,
+
+  // id, pin, token, now, keep, how many devices. Nothing happens if the PIN was
+  // changed just now
+  SignIn: `
+if redis.call('HGET', K .. 'player:' .. A[1], 'pin') ~= A[2] then return nil end
+local list = K .. 'tokens:' .. A[1]
+redis.call('SET', K .. 'token:' .. A[3], A[1], 'PX', A[5])
+redis.call('ZADD', list, A[4], A[3])
+redis.call('PEXPIRE', list, A[5])
+for _, token in ipairs(redis.call('ZRANGE', list, 0, -tonumber(A[6]) - 1)) do
+  redis.call('DEL', K .. 'token:' .. token)
+  redis.call('ZREM', list, token)
+end
+return about(A[1])`,
+
+  // id, token
+  SignOut: `
+if redis.call('GET', K .. 'token:' .. A[2]) ~= A[1] then return end
+redis.call('DEL', K .. 'token:' .. A[2])
+redis.call('ZREM', K .. 'tokens:' .. A[1], A[2])
+if redis.call('HGET', K .. 'player:' .. A[1], 'token') == A[2] then redis.call('HDEL', K .. 'player:' .. A[1], 'token') end`,
 
   // id
   Forget: `forget(A[1])`,
@@ -154,14 +193,14 @@ if old[1] or tonumber(old[2] or -1) > tonumber(A[3]) then return end
 redis.call('HSET', key, 'step', unpack(A, 3))
 redis.call('PEXPIRE', key, A[2])`,
 
-  // player, score, planets, value. A best score alone, for a trip that isn't kept here
+  // player, score, planets, value, shown. A best score alone, for a trip that isn't kept here
   Record: `
 local best = redis.call('HGET', K .. 'player:' .. A[1], 'best')
 if not best then return nil end
 if tonumber(A[2]) > tonumber(best) then
   redis.call('HSET', K .. 'player:' .. A[1], 'best', A[2], 'planets', A[3])
   redis.call('ZADD', K .. 'ever', A[4], A[1])
-  redis.call('INCR', K .. 'boards')
+  if redis.call('ZREVRANK', K .. 'ever', A[1]) < tonumber(A[5]) then redis.call('INCR', K .. 'boards') end
 end
 return 1`,
 
@@ -304,6 +343,24 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
     find: async (token) => parsed(await call("Find", token, KEEP, now())),
     register: async ({ id, token, name, nameId }) => parsed(await call("Register", id, token, name, nameId, KEEP, now())),
     rename: async (id, name, nameId) => parsed(await call("Rename", id, name, nameId, KEEP)),
+    // Keeps a scrambled PIN, and signs the player out everywhere but on this device.
+    setPin: async (id, pin, token) => parsed(await call("Pin", id, pin, token)),
+    // The scrambled PIN of whoever has this name, or null.
+    async pinOf(nameId) {
+      const id = await redis.get(`${K}name:${nameId}`);
+      const pin = id && (await redis.hget(`${K}player:${id}`, "pin"));
+      return pin ? { id, pin } : null;
+    },
+    signIn: async (id, pin, token) => parsed(await call("SignIn", id, pin, token, now(), KEEP, DEVICES)),
+    signOut: async (id, token) => void (await call("SignOut", id, token)),
+    // The player a token belongs to, and how many life stars they have.
+    async check(token, id) {
+      const [owner, stars] = await Promise.all([redis.get(`${K}token:${token}`), this.stars(id)]);
+      return owner === id ? { stars } : null;
+    },
+    // Wrong PINs are counted here, so that another server doesn't start again from none.
+    tries: async (id, seconds) => call("Count", `limit:pin:${id}`, seconds),
+    forgive: async (id) => void (await redis.del(`${K}limit:pin:${id}`)),
     // Every server is told, so that nobody stays signed in as a player who is gone.
     async forget(id) {
       await call("Forget", id);
@@ -335,7 +392,7 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
       const fields = { seed, at, player, wide, start, begun, releases: JSON.stringify(releases), lives: JSON.stringify(lives) };
       await call("Keep", id, TRIP_LIFE, step, ...Object.entries(fields).flat().map(String));
     },
-    record: async (id, { score, planets }) => Boolean(await call("Record", id, score, planets, String(rankEver(score, now())))),
+    record: async (id, { score, planets }) => Boolean(await call("Record", id, score, planets, String(rankEver(score, now())), SHOWN)),
     // Life stars earned or used. Returns how many there are now, or null for nobody.
     addStars: async (id, n) => call("Stars", id, n),
     stars: async (id) => Number(await redis.hget(`${K}player:${id}`, "stars")),

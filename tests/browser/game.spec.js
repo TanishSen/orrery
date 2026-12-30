@@ -285,7 +285,8 @@ test("nothing covers the score, the sound or the end of a trip", async ({ page, 
     await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
   }
   await loseComet(page);
-  await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible();
+  // Without a graphics card a large window is drawn about once a second.
+  await expect(page.getByRole("button", { name: "Fly again" })).toBeVisible({ timeout: 40000 });
   await expect(page.locator("#place")).toHaveText("You are 8th today and 8th of all time.");
   // The longest line there is.
   await page.evaluate(() => (document.getElementById("reading").textContent = "You move while others are still looking."));

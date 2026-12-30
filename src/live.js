@@ -215,6 +215,18 @@ export function createLive({ address, store }) {
       deal(message.next);
       if (run) emit("void", { run, reason: message.reason });
     },
+    pin(message) {
+      if (message.me) know(message.me);
+      replied?.(message);
+    },
+    signin(message) {
+      if (message.token) {
+        store.set("token", (secret = message.token));
+        wanted = "";
+        know(message.me);
+      }
+      replied?.(message);
+    },
     forgotten(message) {
       const name = wanted; // a new one, if they are already playing again
       nobody();
@@ -257,6 +269,17 @@ export function createLive({ address, store }) {
     if (ticket?.id === id) return;
     ticket = { id, seed };
     emit("ticket", ticket);
+  }
+
+  // Says something and waits for the answer to it. Answers { problem } if that won't do.
+  let replied = null;
+  async function request(message) {
+    if (!open() || leaving) return { problem: "You are not connected now. Try again in a moment." };
+    const reply = new Promise((done) => (replied = done));
+    say(message);
+    const result = await Promise.race([reply, pause(8000).then(() => ({ problem: "The game didn't answer. Try again in a moment." }))]);
+    replied = null;
+    return result;
   }
 
   function settle(result) {
@@ -351,6 +374,17 @@ export function createLive({ address, store }) {
     follows: (run) => trip?.run === run,
 
     touch: wake,
+    // Sets the PIN for other devices. Answers { me } or { problem }.
+    setPin: (pin) => request({ t: "pin", pin }),
+    // Goes on as somebody who already plays. Answers { me } or { problem }.
+    signIn: (name, pin) => request({ t: "signin", name, pin }),
+    // Returns false if that has to wait until there is a line again.
+    signOut() {
+      if (!open() || !me?.pin) return false;
+      wanted = "";
+      say({ t: "signout" });
+      return true;
+    },
     // Asks the server to forget this player. Returns false if that has to wait until
     // there is a line again.
     forget() {
