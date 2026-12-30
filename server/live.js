@@ -2,6 +2,9 @@
 // any WebSocket that behaves like the ones from `ws`, and keeps what has to last in
 // a store, so many of these can run side by side.
 //
+// With `together: false` nobody sees who else is playing, and the server only keeps
+// scores. That asks far less of the database: see server/sparing.js.
+//
 // Nothing a browser says about its score is believed. It is handed the seed of its
 // next game, says when the player let go, and the same game is flown again here.
 
@@ -42,7 +45,7 @@ const whole = (n, most) => Number.isInteger(n) && n >= 0 && n <= most;
 const breathe = () => new Promise((done) => setImmediate(done));
 const hangUp = (socket) => (socket.terminate ? socket.terminate() : socket.close());
 
-export function createLive({ store, demo = false, times = {}, limits = {}, log = console.error, now = Date.now }) {
+export function createLive({ store, demo = false, together = true, times = {}, limits = {}, log = console.error, now = Date.now }) {
   const T = { ...TIMES, ...times };
   const L = { ...LIMITS, ...limits };
   const conns = new Set();
@@ -67,6 +70,10 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
   function flush() {
     clearTimeout(waiting);
     waiting = null;
+    if (!together) {
+      news = [];
+      return flushing;
+    }
     flushing = flushing.then(async () => {
       const batch = [...changes.values()];
       const told = news;
@@ -144,6 +151,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
   // Tells players outside the top where they stand, a little less often.
   let ranking = null;
   function tellRanks() {
+    if (!together) return;
     ranking ??= setTimeout(async () => {
       ranking = null;
       const below = [...conns].filter((c) => c.player && !seen.top.some((p) => p.id === c.player.id));
@@ -162,12 +170,13 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
 
   // Listens to the other servers while anybody is here.
   function wake() {
+    refreshing ??= setInterval(refresh, T.refresh);
+    if (!together) return;
     deaf ??= store.subscribe((said) => (said.gone ? dismiss(said.gone) : show(said)), () => conns.size && !stale && flush()).catch((error) => {
       log("Orrery live, listening:", error);
       deaf = null;
       setStale(true);
     });
-    refreshing ??= setInterval(refresh, T.refresh);
     return deaf;
   }
 
@@ -207,6 +216,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
 
   function sit(conn, { state = doing(conn), fresh = false } = {}) {
     newDay(conn);
+    if (!together) return;
     const was = changes.get(conn.id);
     changes.set(conn.id, {
       id: conn.player.id,
@@ -307,6 +317,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
           const player = await store.rename(conn.player.id, tidy, nameId(tidy));
           if (!player) return refuseTaken(conn, tidy);
           conn.player = player;
+          if (!together) tellBoard();
         }
       } else {
         if (await store.tooMany("join", conn.address, L.joins, 600)) {
@@ -398,6 +409,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
       dismiss(id); // the store tells the other servers
       conn.send({ t: "forgotten", next: await issue(conn) });
       flush();
+      if (!together) tellBoard();
     },
   };
 
@@ -418,6 +430,7 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
     sit(conn);
     await flush();
     await tellOver(conn, score, (await store.about(me.id)) ?? me);
+    if (!together && me.rank) tellBoard();
   }
 
   // Another connection may have ended the trip first. Then this one only says how it
@@ -514,7 +527,18 @@ export function createLive({ store, demo = false, times = {}, limits = {}, log =
         .finally(() => queued--);
     });
 
-    const turn = T.turn && setTimeout(() => conn.send({ t: "turn" }), T.turn);
+    // The next connection may be to another server, which has to know the trip by then.
+    const carry = async () => {
+      if (!together && conn.trip) await store.hold(conn.game.id, conn.trip.releases, conn.trip.now);
+    };
+    const turn =
+      T.turn &&
+      setTimeout(() => {
+        work = work
+          .then(carry)
+          .catch((error) => log("Orrery live, moving:", error))
+          .then(() => conn.send({ t: "turn" }));
+      }, T.turn);
 
     let gone = false;
     const leave = () => {

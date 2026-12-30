@@ -551,6 +551,11 @@ footer :is(a, button) {
   transition: opacity 0.18s;
 }
 
+/* Nobody is told who else is playing. */
+[data-scores-only] #live {
+  display: none;
+}
+
 /* The comet is passing underneath. */
 #live[data-clear] {
   opacity: 0.35;

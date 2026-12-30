@@ -53,7 +53,9 @@ let name = tidyName(store.get("name"));
 const board = createBoard(store);
 const buzz = createBuzz(store);
 const panel = createPanel({ store, quiet });
-const live = createLive({ address: document.querySelector('meta[name="live"]')?.content, store });
+const meta = document.querySelector('meta[name="live"]');
+const live = createLive({ address: meta?.content, store });
+page.toggleAttribute("data-scores-only", Boolean(meta?.hasAttribute("data-scores-only"))); // no live panel
 const DEMO_LIMIT = 30 * 60 * 120; // steps. After half an hour the demo starts over
 
 function show(next) {

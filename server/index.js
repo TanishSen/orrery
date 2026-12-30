@@ -2,6 +2,7 @@
 //
 //   npm start                      players and scores are kept in memory
 //   REDIS_URL=... npm start        they are kept in Redis
+//   SCORES_ONLY=1 npm start        no live play, and very few database commands
 //   npm run demo                   with pretend players, and labelled as a demo
 //
 // PORT, HOST, ORIGINS (other sites whose pages may connect, with commas between)
@@ -15,6 +16,7 @@ import { WebSocketServer } from "ws";
 import { startDemo } from "./demo.js";
 import { LARGEST, createLive } from "./live.js";
 import { createMemoryStore } from "./memory.js";
+import { createSparingStore } from "./sparing.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SERVED = /^\/(src|css|fonts|assets)\/[\w./-]+$/;
@@ -36,9 +38,14 @@ const HEADERS = {
 // What was asked for, or nothing if it makes no sense.
 const pathOf = ({ url }) => (URL.canParse(url, "http://localhost") ? new URL(url, "http://localhost").pathname : "");
 
-export async function startServer({ port = 4173, host = "127.0.0.1", store, demo = false, origins = [], trustProxy = false, ...options } = {}) {
+export async function startServer({ port = 4173, host = "127.0.0.1", store, demo = false, scoresOnly = false, origins = [], trustProxy = false, ...options } = {}) {
   store ??= createMemoryStore({ now: options.now });
-  const live = createLive({ store, demo, ...options });
+  const live = createLive({
+    store: scoresOnly ? createSparingStore(store, { now: options.now }) : store,
+    together: !scoresOnly,
+    demo,
+    ...options,
+  });
 
   const server = createServer(async (request, response) => {
     const pathname = pathOf(request);
@@ -46,7 +53,7 @@ export async function startServer({ port = 4173, host = "127.0.0.1", store, demo
       if (pathname === "/") {
         const page = await readFile(join(ROOT, "index.html"), "utf8");
         response.writeHead(200, { ...HEADERS, "content-type": TYPES[".html"] });
-        return response.end(page.replace("</head>", '  <meta name="live" content="/live" />\n  </head>'));
+        return response.end(page.replace("</head>", `  <meta name="live" content="/live"${scoresOnly ? " data-scores-only" : ""} />\n  </head>`));
       }
       if (!SERVED.test(pathname) || normalize(pathname) !== pathname) throw new Error("not here");
       const file = await readFile(join(ROOT, pathname));
@@ -87,7 +94,7 @@ export async function startServer({ port = 4173, host = "127.0.0.1", store, demo
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { PORT, HOST, REDIS_URL, ORIGINS, TRUST_PROXY } = process.env;
+  const { PORT, HOST, REDIS_URL, ORIGINS, TRUST_PROXY, SCORES_ONLY } = process.env;
   const demo = process.argv.includes("--demo");
   let store;
   if (REDIS_URL && !demo) {
@@ -101,6 +108,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     host: HOST,
     origins: ORIGINS?.split(",").map((o) => o.trim()),
     trustProxy: TRUST_PROXY === "1",
+    scoresOnly: SCORES_ONLY === "1" && !demo,
   });
   const kept = demo ? "pretend players" : store ? "players kept in Redis" : "players kept in memory";
   console.log(`Orrery is at http://${HOST || "localhost"}:${server.port}, with ${kept}.`);

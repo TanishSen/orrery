@@ -144,6 +144,26 @@ if tonumber(A[3]) > tonumber(redis.call('HGET', player, 'best')) then
 end
 return about(A[2])`,
 
+  // trip, how long to keep it, step, and the rest of it in pairs. For a trip that was
+  // only known to one server until now.
+  Keep: `
+local key = K .. 'trip:' .. A[1]
+local old = redis.call('HMGET', key, 'done', 'step')
+if old[1] or tonumber(old[2] or -1) > tonumber(A[3]) then return end
+redis.call('HSET', key, 'step', unpack(A, 3))
+redis.call('PEXPIRE', key, A[2])`,
+
+  // player, score, planets, value. A best score alone, for a trip that isn't kept here
+  Record: `
+local best = redis.call('HGET', K .. 'player:' .. A[1], 'best')
+if not best then return nil end
+if tonumber(A[2]) > tonumber(best) then
+  redis.call('HSET', K .. 'player:' .. A[1], 'best', A[2], 'planets', A[3])
+  redis.call('ZADD', K .. 'ever', A[4], A[1])
+  redis.call('INCR', K .. 'boards')
+end
+return 1`,
+
   // now, changes, news, top, how long to keep the day
   Update: `
 local now = tonumber(A[1])
@@ -290,6 +310,13 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
     async finish(id, player, { score, planets, catches, grazes, leaps }) {
       return parsed(await call("Finish", id, player, score, planets, catches, grazes, leaps, String(rankEver(score, now())), SHOWN));
     },
+    async keepTrip({ id, seed, at, player, wide, start, begun, releases, step }) {
+      const fields = { seed, at, player, wide, start, begun, releases: JSON.stringify(releases) };
+      await call("Keep", id, TRIP_LIFE, step, ...Object.entries(fields).flat().map(String));
+    },
+    record: async (id, { score, planets }) => Boolean(await call("Record", id, score, planets, String(rankEver(score, now())))),
+    // Goes up whenever the board may have changed.
+    changes: async () => Number(await redis.get(`${K}boards`)),
     async drop(id) {
       if (await redis.exists(`${K}trip:${id}`)) await redis.hset(`${K}trip:${id}`, "done", 1);
     },

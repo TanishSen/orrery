@@ -163,6 +163,26 @@ export function createMemoryStore({ now = Date.now } = {}) {
       return about(playerId);
     },
 
+    async keepTrip(trip) {
+      const old = trips.get(trip.id);
+      if (old?.done || old?.step > trip.step) return;
+      trips.set(trip.id, { ...trip, releases: [...trip.releases], until: now() + TRIP_LIFE });
+    },
+
+    // A best score alone, for a trip that isn't kept here.
+    async record(id, { score, planets }) {
+      const player = players.get(id);
+      if (!player) return false;
+      if (score > player.best) {
+        Object.assign(player, { best: score, planets, value: rankEver(score, now()) });
+        boards++;
+      }
+      return true;
+    },
+
+    // Goes up whenever the board may have changed.
+    changes: async () => boards,
+
     async drop(id) {
       const trip = trips.get(id);
       if (trip) trip.done = true;
