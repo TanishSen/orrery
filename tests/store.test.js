@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { after, describe, test } from "node:test";
 import { createMemoryStore } from "../server/memory.js";
 import { createRedisStore } from "../server/redis.js";
-import { DAY, KEEP } from "../server/rules.js";
+import { DAY, KEEP, counted } from "../server/rules.js";
+import { MOST } from "../src/figures.js";
 
 const flight = (score, more = {}) => ({ score, planets: 5, catches: 4, grazes: 1, leaps: 0, ...more });
 const { REDIS_URL } = process.env;
@@ -240,11 +241,11 @@ for (const [kind, make] of Object.entries(makers)) {
       assert.deepEqual(await store.everybody(0), first); // the same when it is read again
 
       await store.rename("id-P1", "Meera", "meera");
-      await store.record("id-P60", { score: 500, planets: 25 });
+      await store.record("id-P60", { score: 500, planets: 60 });
       await store.record("id-New", { score: 1, planets: 2 });
       await store.forget("id-P2");
       const now = await store.everybody(0);
-      assert.deepEqual(now.players.slice(0, 4).map((p) => [p.name, p.score, p.planets]), [["P60", 500, 25], ["P0", 100, 9], ["Meera", 99, 9], ["P3", 97, 9]]);
+      assert.deepEqual(now.players.slice(0, 4).map((p) => [p.name, p.score, p.planets]), [["P60", 500, 60], ["P0", 100, 9], ["Meera", 99, 9], ["P3", 97, 9]]);
       assert.deepEqual((await store.board())[0].name, "P60");
       assert.equal(now.total, 63);
       assert.equal(await store.place("id-New"), 63);
@@ -322,4 +323,11 @@ test("a player who stays away for a year is forgotten", async () => {
   time += KEEP + 1;
   await store.update();
   assert.equal(await store.find("t"), null);
+});
+
+test("best trips that were saved with too few planets get their number from the score", () => {
+  assert.equal(counted({ score: 68, planets: 25 }).planets, 59);
+  assert.equal(counted({ best: 36, planets: 25 }).planets, 32);
+  assert.equal(counted({ score: 400, planets: 25 }).planets, MOST);
+  for (const right of [{ score: 30, planets: 25 }, { score: 43, planets: 41 }, { best: 0, planets: 0 }, null]) assert.equal(counted(right), right);
 });

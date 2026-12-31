@@ -20,7 +20,7 @@
 //   salt:<date>     string  mixed into addresses before they are counted
 
 import { randomBytes } from "node:crypto";
-import { DAY, DEVICES, KEEP, NOBODY, PIECE, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
+import { DAY, DEVICES, KEEP, NOBODY, PIECE, SHOWN, TOP, TRIP_LIFE, counted, dayOf, rankEver, rankToday } from "./rules.js";
 
 const ABOUT = `
 local function about(id)
@@ -331,6 +331,7 @@ return n`,
 
 const list = (value) => (Array.isArray(value) ? value : []); // Lua writes an empty list as {}
 const parsed = (text) => (text ? JSON.parse(text) : null);
+const person = (text) => counted(parsed(text));
 
 function readTrip(fields) {
   const { seed, at, player, wide, start, begun, releases = "[]", lives = "[]", step = 0, done, score } = fields;
@@ -360,19 +361,19 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
   const call = (name, ...args) => redis[`orrery${name}`](K, dayOf(now()), ...args);
 
   return {
-    about: async (id) => parsed(await call("About", id)),
-    find: async (token) => parsed(await call("Find", token, KEEP, now())),
-    register: async ({ id, token, name, nameId }) => parsed(await call("Register", id, token, name, nameId, KEEP, now())),
-    rename: async (id, name, nameId) => parsed(await call("Rename", id, name, nameId, KEEP)),
+    about: async (id) => person(await call("About", id)),
+    find: async (token) => person(await call("Find", token, KEEP, now())),
+    register: async ({ id, token, name, nameId }) => person(await call("Register", id, token, name, nameId, KEEP, now())),
+    rename: async (id, name, nameId) => person(await call("Rename", id, name, nameId, KEEP)),
     // Keeps a scrambled PIN, and signs the player out everywhere but on this device.
-    setPin: async (id, pin, token) => parsed(await call("Pin", id, pin, token)),
+    setPin: async (id, pin, token) => person(await call("Pin", id, pin, token)),
     // The scrambled PIN of whoever has this name, or null.
     async pinOf(nameId) {
       const id = await redis.get(`${K}name:${nameId}`);
       const pin = id && (await redis.hget(`${K}player:${id}`, "pin"));
       return pin ? { id, pin } : null;
     },
-    signIn: async (id, pin, token) => parsed(await call("SignIn", id, pin, token, now(), KEEP, DEVICES)),
+    signIn: async (id, pin, token) => person(await call("SignIn", id, pin, token, now(), KEEP, DEVICES)),
     signOut: async (id, token) => void (await call("SignOut", id, token)),
     // The player a token belongs to, and how many life stars they have.
     async check(token, id) {
@@ -432,11 +433,11 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
       return { ...NOBODY, ...seen, top: list(seen.top), news: list(seen.news), gone: list(seen.gone) };
     },
     ranks: async (ids) => list(JSON.parse(await call("Ranks", JSON.stringify(ids)))),
-    board: async () => list(JSON.parse(await call("Board", SHOWN, now() - KEEP))),
+    board: async () => list(JSON.parse(await call("Board", SHOWN, now() - KEEP))).map(counted),
     // A piece of the list of everybody who ever scored, from the one after `from` on.
     async everybody(from) {
       const { total, players } = JSON.parse(await call("Everybody", from, PIECE));
-      return { total, players: list(players) };
+      return { total, players: list(players).map(counted) };
     },
     // Where a player stands on that list, or null.
     async place(id) {

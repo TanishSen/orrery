@@ -45,6 +45,28 @@ function curve(n, f, { closed = true, from = 0 } = {}) {
   return { points, strokes: [fitted], trace: closed ? fitted : [...fitted, ...fitted.slice(0, -1).reverse()] };
 }
 
+// A planet on every corner, and the rest of the `n` spread along the longest sides. `inside`
+// are planets off that line, `more` lines without planets, and `spare` is where the one goes
+// that would leave the two halves of a figure uneven.
+function outline(n, path, { inside = [], more = [], spare } = {}) {
+  const extra = n - path.length - inside.length;
+  const kept = spare && extra % 2 ? [...inside, spare] : inside;
+  const sides = path.map((a, i) => [a, path[(i + 1) % path.length]]);
+  const lengths = sides.map(measure);
+  const parts = sides.map(() => 1);
+  for (let left = n - path.length - kept.length; left > 0; left--) {
+    let longest = 0;
+    for (let i = 1; i < sides.length; i++) if (lengths[i] / parts[i] > lengths[longest] / parts[longest] + 1e-9) longest = i;
+    parts[longest]++;
+  }
+  const line = [...path, path[0]];
+  const points = sides.flatMap(([a, b], k) => list(parts[k], (i) => [mix(a[0], b[0], i / parts[k]), mix(a[1], b[1], i / parts[k])]));
+  return { points: [...kept, ...points], strokes: [line, ...more], trace: line };
+}
+
+// Both halves of a figure, from the top round the right side to the bottom and back.
+const halves = (top, right, bottom) => [top, ...right, bottom, ...mirror(right)];
+
 export function measure(line) {
   let sum = 0;
   for (let i = 1; i < line.length; i++) sum += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
@@ -244,6 +266,105 @@ function orrery(n) {
   return { points, strokes, trace: strokes[2], orbits };
 }
 
+function rocket(n) {
+  const right = [[0.28, -0.62], [0.42, -0.2], [0.44, 0.24], [0.86, 0.54], [0.86, 0.98], [0.36, 0.62]];
+  const flame = [[-0.2, 0.62], [0, 1], [0.2, 0.62]];
+  return outline(n, halves([0, -1], right, [0, 0.62]), {
+    inside: [[0, -0.3], flame[1]],
+    more: [arc(0, TAU, 0.17, [0, -0.3]), flame],
+    spare: [0, 0.16],
+  });
+}
+
+// A maple leaf.
+function leaf(n) {
+  const right = [
+    [0.22, -0.62], [0.42, -0.76], [0.28, -0.12], [0.74, -0.48], [0.78, -0.26], [1, -0.34],
+    [0.9, -0.06], [0.99, 0.14], [0.56, 0.42], [0.58, 0.64],
+  ];
+  const veins = [[0, -1], [0.74, -0.48], [0.99, 0.14], [-0.74, -0.48], [-0.99, 0.14]].map((tip) => [[0, 0.56], tip.map((v, i) => (i ? mix(0.56, v, 0.7) : v * 0.7))]);
+  return outline(n, halves([0, -1], right, [0, 0.56]), { inside: [[0, 0.78], [0, 1]], more: [...veins, [[0, 0.56], [0, 1]]], spare: [0, 0.1] });
+}
+
+// From above. Planets that are left over go round the edge of its shell.
+function turtle(n) {
+  const oval = ([x, y]) => [x * 0.62, y * 0.7 + 0.06];
+  const count = n - 25;
+  const rim = list(count, (i) => oval(at(up + ((i + 0.5) * TAU) / count)));
+  const plates = list(6, (i) => oval(at(up + (i * TAU) / 6, 0.5)));
+  const head = [[0.13, -0.8], [0, -1], [-0.13, -0.8]];
+  const front = [[0.6, -0.56], [0.94, -0.7], [0.86, -0.36]];
+  const back = [[0.62, 0.68], [0.82, 0.98], [0.46, 0.88]];
+  const legs = [front, back].flatMap((leg) => [leg, leg.map(([x, y]) => [-x, y])]);
+  const shell = arc(up, up + TAU).map(oval);
+  const joined = (leg, from, to) => [oval(at(from)), ...leg, oval(at(to))];
+  const [f, b] = [joined(front, -0.78, -0.42), joined(back, 0.72, 1.08)];
+  const other = (line) => line.map(([x, y]) => [-x, y]);
+  return {
+    points: [oval([0, 0]), ...plates, ...head, ...legs.flat(), [0, 0.98], ...rim, ...list(2, (i) => [i ? 0.31 : -0.31, 0.06])],
+    strokes: [shell, [...plates, plates[0]], ...plates.map((p, i) => [p, oval(at(up + (i * TAU) / 6))]), [oval(at(up + 0.24)), ...head, oval(at(up - 0.24))], f, b, other(f), other(b), [oval(at(-up)), [0, 0.98]]],
+    trace: shell,
+  };
+}
+
+function elephant(n) {
+  const path = [
+    [-0.44, -0.78], [-0.06, -0.86], [0.32, -0.82], [0.66, -0.62], [0.84, -0.24], [0.98, 0.3], [0.8, 0.16], [0.8, 0.88], [0.46, 0.88], [0.44, 0.4],
+    [0.08, 0.42], [0.06, 0.88], [-0.28, 0.88], [-0.3, 0.28], [-0.52, 0.12], [-0.58, 0.48], [-0.72, 0.84], [-0.98, 0.7], [-0.84, 0.4], [-0.84, -0.06], [-0.76, -0.5],
+  ];
+  const ear = [[-0.34, -0.48], [-0.08, -0.46], [0.08, -0.14], [-0.08, 0.14], [-0.3, -0.04]];
+  return outline(n, path, { inside: [[-0.58, -0.26], ...ear], more: [[...ear, ear[0]]] });
+}
+
+// Koch's curve: a triangle on the middle of each side of a triangle, and again on each of
+// those sides.
+function snowflake(n) {
+  let line = list(4, (i) => at(up + (i * TAU) / 3));
+  for (let round = 0; round < 2; round++) {
+    line = line.slice(0, -1).flatMap(([ax, ay], i) => {
+      const [u, v] = [(line[i + 1][0] - ax) / 3, (line[i + 1][1] - ay) / 3];
+      return [[ax, ay], [ax + u, ay + v], [ax + 1.5 * u + v * Math.sin(TAU / 6), ay + 1.5 * v - u * Math.sin(TAU / 6)], [ax + 2 * u, ay + 2 * v]];
+    });
+    line.push(line[0]);
+  }
+  const rays = list(3, (i) => [at(up + (i * TAU) / 6), at(-up + (i * TAU) / 6)]);
+  return { points: [...(n > 48 ? [[0, 0]] : []), ...line.slice(0, -1)], strokes: [line, ...rays], trace: line };
+}
+
+// A dome with a telescope looking out of it.
+function observatory(n) {
+  const [floor, foot] = [0.24, 0.96];
+  const dome = (k, radius) => list(k + 1, (i) => at(Math.PI + (i * Math.PI) / k, radius)).map(([x, y]) => [x, y + floor]);
+  const both = (points) => points.flatMap(([x, y]) => [[x, y], [-x, y]]);
+  const tube = [[0.33, -0.23], [0.494, -0.52], [0.739, -0.81], [0.907, -0.67], [0.662, -0.378], [0.47, -0.09]];
+  const [door, pane] = [[[0.15, foot], [0.15, 0.66]], [[0.4, 0.48], [0.64, 0.48], [0.64, 0.72], [0.4, 0.72]]];
+  const wall = [[0.9, floor], [0.9, foot], [-0.9, foot], [-0.9, floor], [0.9, floor]];
+  const points = [
+    ...dome(10, 0.56), ...dome(6, 0.34), [0, floor], ...both([[0.17, floor], [0.73, floor], [0.9, floor], [0.9, 0.48], [0.9, 0.72], [0.9, foot]]),
+    ...both([0.3375, 0.525, 0.7125].map((x) => [x, foot])), ...both(door), ...both(pane), ...tube.slice(1, 5), [0, 0.07], [0, 0.81],
+  ];
+  return {
+    points: points.slice(0, n),
+    strokes: [wall, dome(60, 0.56), dome(40, 0.34), tube, [...door, ...mirror(door)], [...pane, pane[0]], mirror([...pane, pane[0]])],
+    trace: [...wall.slice(0, 4), ...dome(60, 0.56), wall[0]],
+  };
+}
+
+// The pattern drawn on a doorstep: a flower in a star of two squares, in a ring of petals.
+function rangoli(n) {
+  const count = n - 25;
+  const petal = (k) => list(41, (i) => at(up + ((k + 0.5 * Math.sin((i / 40) * TAU) * 0.62) * TAU) / 8, 0.36 * Math.sin((i / 40) * Math.PI)));
+  const star = list(16, (i) => at(up + (i * TAU) / 16, i % 2 ? 0.52 : 0.68));
+  const squares = [0, 1].map((k) => list(5, (i) => at(up + ((k + i * 2) * TAU) / 8, 0.68)));
+  const rim = list(241, (i) => at(up + (i * TAU) / 240, 0.9 + 0.1 * Math.abs(Math.cos(((i / 240) * 16 * TAU) / 2))));
+  const length = measure(rim);
+  return {
+    points: [[0, 0], ...list(8, (i) => at(up + ((i + 0.5) * TAU) / 8, 0.33)), ...star, ...list(count, (i) => along(rim, (i / count) * length))],
+    strokes: [...list(8, (k) => petal(k + 0.5)), ...squares, rim],
+    trace: rim,
+  };
+}
+
 // Rays round a disc. The planets on the disc keep turning.
 function sun(n) {
   const rays = n < 34 ? 11 : n < 38 ? 13 : 15;
@@ -329,9 +450,16 @@ const FIGURES = [
   [23, "Owl", owl],
   [24, "Compass", compass],
   [25, "Orrery", orrery],
+  [27, "Rocket", rocket],
   [30, "Sun", sun],
+  [33, "Leaf", leaf],
+  [36, "Turtle", turtle],
   [40, "Peacock", peacock],
+  [43, "Elephant", elephant],
+  [48, "Snowflake", snowflake],
   [50, "Lotus", lotus],
+  [53, "Observatory", observatory],
+  [56, "Rangoli", rangoli],
   [MOST, "Galaxy", galaxy],
 ];
 
