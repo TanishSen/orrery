@@ -422,7 +422,7 @@ function frame(now) {
     if (view.sky !== around) paintAround(view.sky);
     panel.follow(view.onScreen(game.comet));
     if (mode === "over" && view.landed() > landed) sound.landed(landed++);
-  }
+  } else if (view.stale) view.draw(game, mode, 0); // nothing moves, but the picture was lost
   requestAnimationFrame(frame);
 }
 
@@ -612,7 +612,10 @@ if (buzz.able && $("buzz")) {
   $("buzz").hidden = false;
 }
 
-document.addEventListener("visibilitychange", () => document.hidden && pause(true));
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pause(true);
+  else view.stale = true; // not every browser says what it threw away in the meantime
+});
 window.addEventListener("blur", () => pause(true));
 let resized = false;
 new ResizeObserver(() => (resized = true)).observe($("sky"));

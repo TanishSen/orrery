@@ -37,9 +37,26 @@ export class View {
     this.starry = false; // whether this trip can earn life stars
     this.camera = null;
     this.stars = makeStars();
-    this.glow = makeGlow();
+    this.stale = false; // set when what was painted before may be gone
+    this.keep(canvas);
+    this.glow = this.keep(makeGlow());
     this.reset();
     this.resize();
+  }
+
+  // A phone that runs short of graphics memory, in a video call for example, throws away
+  // what is on a canvas. The browser gives the empty canvas back and says so.
+  keep(canvas) {
+    canvas.addEventListener("contextrestored", () => (this.stale = true));
+    return canvas;
+  }
+
+  // Paint the pictures that are used again and again once more.
+  refresh() {
+    this.stale = false;
+    this.painted = [];
+    this.glow = this.keep(makeGlow());
+    for (const d of this.dress) d.sphere = null;
   }
 
   // Forget the last game's planets, route and light.
@@ -363,6 +380,7 @@ export class View {
   }
 
   draw(game, mode, dt) {
+    if (this.stale) this.refresh();
     this.time += dt;
     this.frames = (this.frames ?? 0) + 1;
     this.busy = false;
@@ -404,7 +422,10 @@ export class View {
     if (this.dawn === 1 && goal !== this.sky) {
       [this.lastSky, this.sky, this.dawn] = [this.sky, goal, 0];
     }
-    const paint = (i) => ctx.drawImage((painted[i] ??= makeSky(canvas.width, canvas.height, SKIES[i].light)), 0, 0);
+    const paint = (i) => ctx.drawImage((painted[i] ??= this.keep(makeSky(canvas.width, canvas.height, SKIES[i].light))), 0, 0);
+    // A plain color first. It wipes the last frame even when a painted sky is gone.
+    ctx.fillStyle = SKIES[this.sky].light[1];
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (this.dawn < 1) {
       this.dawn = Math.min(1, this.dawn + dt / DAWN);
       this.mixInk();
@@ -550,6 +571,7 @@ export class View {
     if (!d.sphere) {
       const radius = d.small ? this.figure.pixels : Math.round(clamp(p.radius * this.scale * this.dpr, 8, 130));
       d.sphere = new Sphere(d.stone, radius, d.tilt);
+      this.keep(d.sphere.canvas);
     }
     if (!this.still) d.spin += d.rate * dt;
     const turning = arrived ? d.small && (this.frames + i) % 2 : Math.abs(ahead) <= 2;
@@ -821,12 +843,11 @@ function makeSky(width, height, colors) {
   light.addColorStop(1, colors[2]);
   ctx.fillStyle = light;
   ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = ctx.createPattern((grain ??= makeGrain()), "repeat");
+  ctx.fillStyle = ctx.createPattern(makeGrain(), "repeat");
   ctx.fillRect(0, 0, width, height);
   return canvas;
 }
 
-let grain;
 function makeGrain() {
   const grain = document.createElement("canvas");
   grain.width = grain.height = 192;
