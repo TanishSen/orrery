@@ -89,6 +89,28 @@ h1 {
   margin: 0 0 0.12em -0.05em;
 }
 
+/* The logo stands right after the name, where the planets need the height, and above
+   the name where there is room. The name is about 2.6 letters' height wide. */
+.logo img {
+  --size: 92px;
+  display: block;
+  position: absolute;
+  top: 0;
+  left: min(2.75em, 100% - var(--size));
+  width: var(--size);
+  height: var(--size);
+  font-size: clamp(88px, 13.5vw, 208px);
+}
+
+/* A moving picture costs time even while nobody sees it, so it is gone during a trip. */
+.logo {
+  transition: display 240ms allow-discrete;
+}
+
+html:not([data-mode="title"]) .logo {
+  display: none;
+}
+
 .number {
   font-size: clamp(104px, 15vw, 232px);
   margin-left: -0.03em;
@@ -1004,6 +1026,29 @@ html:not([data-mode="play"]) #stars {
   }
 }
 
+@media (min-aspect-ratio: 21 / 20) and (min-height: 461px) {
+  .logo img {
+    --size: 104px;
+    position: static;
+  }
+}
+
+@media (min-aspect-ratio: 21 / 20) and (min-height: 461px) and (max-height: 700px),
+  (min-aspect-ratio: 21 / 20) and (max-height: 460px) and (max-width: 820px) {
+  .logo img {
+    --size: 72px;
+  }
+}
+
+/* Too low for a logo above the name, and the name too wide for one beside it. */
+@media (min-aspect-ratio: 21 / 20) and (min-height: 461px) and (max-height: 600px),
+  (min-aspect-ratio: 21 / 20) and (max-width: 759px),
+  (max-width: 339px) {
+  .logo {
+    display: none;
+  }
+}
+
 @media (min-aspect-ratio: 21 / 20) and (min-width: 1240px) and (min-height: 600px) {
   #top {
     display: none;
@@ -1056,7 +1101,8 @@ html:not([data-mode="play"]) #stars {
 
 @media (max-height: 460px) {
   h1,
-  .number {
+  .number,
+  .logo img {
     font-size: 84px;
   }
   .words {
@@ -1135,6 +1181,13 @@ html:not([data-mode="play"]) #stars {
   }
   #next {
     display: none;
+  }
+}
+
+@media (max-aspect-ratio: 21 / 20) and (max-width: 374px) {
+  .logo img {
+    --size: 72px;
+    top: 8px;
   }
 }
 

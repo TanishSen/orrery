@@ -21,11 +21,14 @@ import { createSparingStore } from "./sparing.js";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SERVED = /^\/(src|css|fonts|assets)\/[\w./-]+$/;
 const TYPES = {
+  ".avif": "image/avif",
   ".css": "text/css",
   ".html": "text/html; charset=utf-8",
   ".jpg": "image/jpeg",
   ".js": "text/javascript",
+  ".png": "image/png",
   ".svg": "image/svg+xml",
+  ".webp": "image/webp",
   ".woff2": "font/woff2",
 };
 
