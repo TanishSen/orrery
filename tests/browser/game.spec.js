@@ -75,6 +75,15 @@ test("sound is off until asked for", async ({ page }) => {
   await expect(sound).toHaveText("Sound on");
 });
 
+test("the logo moves, and stands still for people who ask for less motion", async ({ page }) => {
+  const shown = () => page.locator(".logo img").evaluate((img) => img.complete && img.naturalWidth > 0 && img.currentSrc.split("/").pop());
+  await page.goto("/");
+  await expect.poll(shown).toBe("logo.avif");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await expect.poll(shown).toBe("logo.webp");
+});
+
 test("the title holds still for people who ask for less motion, and play still works", async ({ page }) => {
   const state = () => page.evaluate(() => [globalThis.orrery.game.time, globalThis.orrery.view.still]);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -267,7 +276,7 @@ test("nothing on the home screen covers anything else", async ({ page, server })
     await expect(page.locator("#leader")).toHaveText(`${LONG} 118`);
     await expect(page.locator("#live-word")).toHaveText("Live");
     await page.evaluate(() => document.fonts.ready);
-    const ids = ["#live", "#top", "#sound", "#board", "footer a:first-child", "footer a:nth-child(2)", "#about", "#buzz", "h1", ".title > p:not(.small)", ".title > .small", "#entry"];
+    const ids = ["#live", "#top", "#sound", "#board", "footer a:first-child", "footer a:nth-child(2)", "#about", "#buzz", "h1", ".logo img", ".title > p:not(.small)", ".title > .small", "#entry"];
     expect.soft(await clashes(page, ids), `${width}x${height}`).toEqual([]);
   }
 });
