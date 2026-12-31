@@ -111,9 +111,9 @@ test("every number of planets has a figure with a place for each", () => {
 test("the next figure is always further on, until the last", () => {
   assert.deepEqual(nextFigure(7), { name: "Fish", more: 1 });
   assert.deepEqual(nextFigure(13), { name: "Key", more: 1 });
-  assert.deepEqual(nextFigure(25), { name: "Sun", more: 5 });
+  assert.deepEqual(nextFigure(25), { name: "Rocket", more: 2 });
   const names = new Set(Array.from({ length: MOST }, (_, i) => figure(i + 1).name));
-  assert.equal(names.size, 29);
+  assert.equal(names.size, 36);
   assert.equal(nextFigure(MOST), null);
 });
 
