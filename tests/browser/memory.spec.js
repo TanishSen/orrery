@@ -50,7 +50,7 @@ for (const told of [true, false]) {
 test("a paused trip is drawn again when its picture was lost", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Your name, for everyone to see").fill("Lost and found");
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-mode", "play");
   await page.keyboard.press("p");
   await expect(page.getByText("Paused", { exact: true })).toBeVisible();
