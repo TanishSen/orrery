@@ -9,6 +9,8 @@
 //   trip:<id>       hash    the seed a game was given, when, and to whom, and how far
 //                           the trip had got when its connection ended. Two hours
 //   ever            zset    each player's best score
+//   lines           hash    what the lists show of a player, so that many are read at once.
+//                           Written when somebody looks, and removed when it changes
 //   seen            zset    when each player was last here, to know who to forget
 //   day:<date>      zset    each player's best score that day. Two days
 //   here            zset    who is here, by when they will be taken to have left
@@ -18,7 +20,7 @@
 //   salt:<date>     string  mixed into addresses before they are counted
 
 import { randomBytes } from "node:crypto";
-import { DAY, DEVICES, KEEP, NOBODY, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
+import { DAY, DEVICES, KEEP, NOBODY, PIECE, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
 
 const ABOUT = `
 local function about(id)
@@ -46,8 +48,28 @@ local function forget(id)
   redis.call('SREM', K .. 'away', id)
   redis.call('ZREM', day, id)
   redis.call('ZREM', K .. 'ever', id)
+  redis.call('HDEL', K .. 'lines', id)
   redis.call('ZREM', K .. 'seen', id)
   redis.call('INCR', K .. 'boards')
+end
+-- The players from one place to another on the list of all time. Some databases bill every
+-- call, so however many players there are, it takes two, and two more for each new line.
+local function listed(first, last)
+  local ranked = redis.call('ZREVRANGE', K .. 'ever', first, last, 'WITHSCORES')
+  local ids, rows = {}, {}
+  for i = 1, #ranked, 2 do ids[#ids + 1] = ranked[i] end
+  if #ids == 0 then return rows end
+  local lines = redis.call('HMGET', K .. 'lines', unpack(ids))
+  for i, id in ipairs(ids) do
+    local row = lines[i] and cjson.decode(lines[i])
+    if not row or row.score ~= math.floor(tonumber(ranked[2 * i])) then
+      local p = redis.call('HMGET', K .. 'player:' .. id, 'name', 'best', 'planets')
+      row = p[1] and { id = id, name = p[1], score = tonumber(p[2]), planets = tonumber(p[3]) }
+      if row then redis.call('HSET', K .. 'lines', id, cjson.encode(row)) else redis.call('ZREM', K .. 'ever', id) end
+    end
+    if row then rows[#rows + 1] = row end
+  end
+  return rows
 end`;
 
 // Every script is given the prefix, the day, and then its own arguments as A.
@@ -95,6 +117,7 @@ if owner and owner ~= A[1] then return nil end
 if old ~= A[3] and redis.call('GET', K .. 'name:' .. old) == A[1] then redis.call('DEL', K .. 'name:' .. old) end
 redis.call('SET', K .. 'name:' .. A[3], A[1], 'PX', A[4])
 redis.call('HSET', K .. 'player:' .. A[1], 'name', A[2], 'nameId', A[3])
+redis.call('HDEL', K .. 'lines', A[1])
 redis.call('INCR', K .. 'boards')
 return about(A[1])`,
 
@@ -284,13 +307,11 @@ return cjson.encode({
   // shown, when a player who is still remembered was last here
   Board: `
 for _, id in ipairs(redis.call('ZRANGEBYSCORE', K .. 'seen', '-inf', '(' .. A[2])) do forget(id) end
-local rows = {}
-for _, id in ipairs(redis.call('ZREVRANGE', K .. 'ever', 0, A[1] * 2)) do
-  local p = redis.call('HMGET', K .. 'player:' .. id, 'name', 'best', 'planets')
-  if not p[1] then redis.call('ZREM', K .. 'ever', id)
-  elseif #rows < tonumber(A[1]) then rows[#rows + 1] = { id = id, name = p[1], score = tonumber(p[2]), planets = tonumber(p[3]) } end
-end
-return cjson.encode(rows)`,
+return cjson.encode(listed(0, A[1] - 1))`,
+
+  // after how many, how many
+  Everybody: `
+return cjson.encode({ players = listed(A[1], A[1] + A[2] - 1), total = redis.call('ZCARD', K .. 'ever') })`,
 
   // ids
   Ranks: `
@@ -412,6 +433,16 @@ export function createRedisStore({ redis, space = "orrery", now = Date.now }) {
     },
     ranks: async (ids) => list(JSON.parse(await call("Ranks", JSON.stringify(ids)))),
     board: async () => list(JSON.parse(await call("Board", SHOWN, now() - KEEP))),
+    // A piece of the list of everybody who ever scored, from the one after `from` on.
+    async everybody(from) {
+      const { total, players } = JSON.parse(await call("Everybody", from, PIECE));
+      return { total, players: list(players) };
+    },
+    // Where a player stands on that list, or null.
+    async place(id) {
+      const ahead = await redis.zrevrank(`${K}ever`, id);
+      return ahead === null ? null : ahead + 1;
+    },
     // A new one every day, the same for every server.
     async salt() {
       const day = dayOf(now());

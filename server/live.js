@@ -15,7 +15,7 @@ import { HOUR, MOST_RELEASES, Trip, isLives, isStart } from "../src/replay.js";
 import { MOST_LIVES, earned } from "../src/stars.js";
 import { freeName, nameTrouble } from "./names.js";
 import { matches, scramble } from "./pins.js";
-import { DAY, NOBODY, TRIP_LIFE, dayOf } from "./rules.js";
+import { DAY, NOBODY, PIECE, TRIP_LIFE, dayOf } from "./rules.js";
 
 export const VERSION = 3; // goes up when the rules of flight change. src/live.js has the same
 export const LARGEST = 64 * 1024; // of one message, in bytes. A long trip is about 20 KB
@@ -311,7 +311,7 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       const [board] = await Promise.all([store.board(), flush()]);
       const { v, boards, news: _, ...view } = seen;
       conn.greeted = true;
-      conn.send({ t: "welcome", version: VERSION, demo, stale, me: conn.player, game: next, over, board, live: view });
+      conn.send({ t: "welcome", version: VERSION, demo, stale, me: conn.player, game: next, over, board, everybody: true, live: view });
       tellRanks();
     },
 
@@ -345,6 +345,20 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       conn.busyAt = now();
       sit(conn, { fresh: true });
       conn.send({ t: "joined", me: conn.player, token });
+    },
+
+    // A piece of the list of everybody who ever scored, from the one after `from` on. The
+    // first piece also says where they stand themselves.
+    async everybody(conn, { from }) {
+      if (!conn.greeted) return;
+      if (!whole(from, 1e9) || from % PIECE) return conn.strike();
+      try {
+        const [piece, place] = await Promise.all([store.everybody(from), !from && conn.player ? store.place(conn.player.id) : null]);
+        conn.send({ t: "everybody", from, ...piece, place });
+      } catch (error) {
+        log("Orrery live, everybody:", error);
+        conn.send({ t: "everybody", from, stale: true });
+      }
     },
 
     // Sets the PIN that lets them in on another device. All other devices are signed out,

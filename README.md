@@ -73,13 +73,13 @@ browser ◀── today's best, who is here ── every server ◀── one ch
 | idle | nothing was touched for a minute |
 | disconnected | the line dropped. Their place is kept for 45 seconds |
 
-**Ranks.** The panel ranks each player's best score of the day (UTC), counting the trip they are on. The title screen ranks the best of all time. A tie goes to whoever got there first.
+**Ranks.** The panel ranks each player's best score of the day (UTC), counting the trip they are on. The title screen ranks the best of all time, and the server can list everybody who ever scored, fifty at a time. A tie goes to whoever got there first.
 
 **What is kept.** A random id, the name, the best score, and totals of trips, catches, grazes and leaps, for a year after the last visit. The browser holds a random secret, so a player is still themselves after a reload, and the server only keeps its hash. An address is hashed with a salt that changes every day, used to slow down floods, and dropped within ten minutes. Nobody else ever sees it. The Privacy button on the title screen says all this, and can forget a player at once.
 
 **What it can't stop.** A program that plays the game well, in real time, looks like a person who plays well.
 
-**Scores only.** Live play asks a lot of the database: every change is dozens of commands. With `SCORES_ONLY=1` (or `together: false` and [`server/sparing.js`](server/sparing.js)) the panel is gone, trips are followed in the server's memory, and the database only hears of new players, of life stars and of scores that reach the ten best. The server still flies every trip again.
+**Scores only.** Live play asks a lot of the database: every change is dozens of commands. With `SCORES_ONLY=1` (or `together: false` and [`server/sparing.js`](server/sparing.js)) the panel is gone, trips are followed in the server's memory, and the database only hears of new players, of life stars and of best scores, and is asked for the whole list where somebody looks at it. The server still flies every trip again.
 
 The keys in Redis are listed at the top of [`server/redis.js`](server/redis.js). They make themselves, so there is nothing to migrate.
 

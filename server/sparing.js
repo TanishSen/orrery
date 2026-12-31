@@ -1,7 +1,8 @@
 // Stands between the live server and its store, and asks the store as little as it
 // can. A database that bills every command is then only used to learn who somebody
-// is, to give out a name, to write down life stars and a score that reaches the board, and to
-// read the board about once a minute. Everything else stays in this process.
+// is, to give out a name, to write down life stars and best scores, to read the board about
+// once a minute, and to read the whole list where somebody looks at it. Everything else stays
+// in this process.
 //
 // It is for scores alone. Who is playing right now isn't shared between servers, so
 // it goes with `together: false` in server/live.js.
@@ -9,7 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { SHOWN, TRIP_LIFE } from "./rules.js";
 
-const FRESH = 60_000; // how long the board is believed before asking whether it changed
+const FRESH = 60_000; // how long the board is believed before asking whether it changed, and a piece of the list
 const WHOLE = 60 * 60_000; // it is read again after this long anyway, which also forgets old players
 const KNOWN = 10 * 60_000; // how long a player is remembered after they were last looked up
 
@@ -25,12 +26,13 @@ export function createSparingStore(store, { now = Date.now } = {}) {
   let readAt = -Infinity;
   let asking = null;
   let sweptAt = now();
+  const lists = new Map(); // pieces of the whole list, and places on it, as they were just now
 
   function sweep() {
     const time = now();
     if (time - sweptAt < 60_000) return;
     sweptAt = time;
-    for (const list of [trips, counts, tokens]) for (const [key, { until }] of list) if (until < time) list.delete(key);
+    for (const list of [trips, counts, tokens, lists]) for (const [key, { until }] of list) if (until < time) list.delete(key);
     const known = new Set([...tokens.values()].map(({ id }) => id));
     for (const id of players.keys()) if (!known.has(id)) players.delete(id);
   }
@@ -53,6 +55,22 @@ export function createSparingStore(store, { now = Date.now } = {}) {
   function board() {
     if (rows && now() - askedAt < FRESH) return Promise.resolve(rows);
     return (asking ??= read().finally(() => (asking = null)));
+  }
+
+  // However many look at the same piece of the list, it is read once.
+  function lately(key, read) {
+    const old = lists.get(key);
+    if (old && old.until > now()) return old.value;
+    const value = read();
+    lists.set(key, { value, until: now() + FRESH });
+    value.catch(() => lists.get(key)?.value === value && lists.delete(key));
+    return value;
+  }
+
+  // What this server has changed itself is read again at once.
+  function changed() {
+    askedAt = -Infinity;
+    lists.clear();
   }
 
   function know(player, token) {
@@ -103,17 +121,14 @@ export function createSparingStore(store, { now = Date.now } = {}) {
     async rename(id, name, nameId) {
       const renamed = await store.rename(id, name, nameId);
       if (!renamed) return null;
-      askedAt = -Infinity;
+      changed();
       return know({ ...renamed, ...players.get(id), name });
     },
 
     async setPin(id, pin, token) {
-      const { best = 0, planets = 0 } = players.get(id) ?? {};
       const player = await store.setPin(id, pin, token);
       if (!player) return null;
       for (const [other, known] of tokens) if (known.id === id && other !== token) tokens.delete(other);
-      // From now on every best score is written down, so that other devices know it.
-      if (best > player.best && (await store.record(id, { score: best, planets }))) Object.assign(player, { best, planets });
       return know(player, token);
     },
     pinOf: (nameId) => store.pinOf(nameId),
@@ -136,7 +151,7 @@ export function createSparingStore(store, { now = Date.now } = {}) {
       await store.forget(id);
       players.delete(id);
       for (const [token, known] of tokens) if (known.id === id) tokens.delete(token);
-      askedAt = -Infinity;
+      changed();
     },
     taken: (names) => store.taken(names),
 
@@ -174,8 +189,8 @@ export function createSparingStore(store, { now = Date.now } = {}) {
       trip.heldAt = trip.step;
     },
 
-    // Only life stars and a score that reaches the board are written down, and every best
-    // score of somebody who may play on other devices.
+    // Only life stars and a player's best score are written down. Everybody is on the list,
+    // so that goes for every best score, and not just for the ones that reach the board.
     async finish(id, who, { score, planets, stars = 0 }) {
       const trip = trips.get(id);
       if (!trip || trip.done || trip.player !== who) return null;
@@ -186,14 +201,12 @@ export function createSparingStore(store, { now = Date.now } = {}) {
         // It may have been flown to its end on another server as well.
         if (trip.moved && !(await store.claim(id, score))) return null;
         if (score > me.best) {
-          const top = await board();
-          if (me.pin || top.length < SHOWN || score > top.at(-1).score) {
-            if (!(await store.record(who, { score, planets }))) {
-              players.delete(who); // forgotten meanwhile
-              return null;
-            }
-            askedAt = -Infinity;
+          if (!(await store.record(who, { score, planets }))) {
+            players.delete(who); // forgotten meanwhile
+            return null;
           }
+          lists.clear();
+          if (!rows || rows.length < SHOWN || score > rows.at(-1).score) askedAt = -Infinity;
           Object.assign(me, { best: score, planets });
         }
         if (stars) {
@@ -219,6 +232,12 @@ export function createSparingStore(store, { now = Date.now } = {}) {
     },
 
     board,
+    async everybody(from) {
+      const first = await lately(0, () => store.everybody(0));
+      if (!from) return first;
+      return from < first.total ? lately(from, () => store.everybody(from)) : { total: first.total, players: [] };
+    },
+    place: (id) => lately(id, () => store.place(id)),
     salt: async () => salt,
     async tooMany(what, who, most, seconds) {
       const key = `${what} ${who}`;

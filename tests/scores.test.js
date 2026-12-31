@@ -27,7 +27,7 @@ async function serve({ servers = 1, times = {} } = {}) {
   const now = () => Date.now() + ahead;
   const real = await makeStore(now);
   const asked = [];
-  const store = Object.fromEntries(Object.entries(real).map(([name, act]) => [name, (...args) => (asked.push(name), act.apply(real, args))]));
+  const store = Object.fromEntries(Object.keys(real).map((name) => [name, (...args) => (asked.push(name), real[name].apply(real, args))]));
   store.close = async () => {};
   open.push(() => real.close());
   const urls = [];
@@ -76,7 +76,7 @@ async function trip(player, game, skip, goal) {
   return over;
 }
 
-const writes = (asked) => asked.filter((name) => !["changes", "board", "find", "about", "trip"].includes(name));
+const writes = (asked) => asked.filter((name) => !["changes", "board", "everybody", "place", "find", "about", "trip"].includes(name));
 
 test("a score that reaches the board is kept, and everybody here is shown it", async () => {
   const { url, real, skip } = await serve();
@@ -91,7 +91,7 @@ test("a score that reaches the board is kept, and everybody here is shown it", a
   assert.deepEqual((await real.board()).map((p) => [p.name, p.score]), [["Asha", over.score]]);
 });
 
-test("a trip that doesn't reach the board asks nothing of the store", async () => {
+test("a best score that doesn't reach the board is written down once, and asks for nothing else", async () => {
   const { url, real, asked, skip } = await serve();
   for (let i = 0; i < 10; i++) {
     await real.register({ id: `p${i}`, token: `t${i}`, name: `P ${i}`, nameId: `p${i}` });
@@ -101,10 +101,59 @@ test("a trip that doesn't reach the board asks nothing of the store", async () =
   await a.join("Low");
   asked.length = 0;
   let game = a.welcome.game;
-  for (let i = 0; i < 3; i++) {
-    game = (await trip(a, game, skip, 4)).next;
+  let best = 0;
+  let bests = 0;
+  for (let i = 0; i < 4; i++) {
+    const over = await trip(a, game, skip, 4 + (i % 2) * 3);
+    if (over.score > best) bests++;
+    best = Math.max(best, over.score);
+    game = over.next;
   }
-  assert.deepEqual(asked, []);
+  assert.deepEqual(asked.filter((name) => name !== "changes"), Array(bests).fill("record"));
+  assert.ok(bests < 4);
+  assert.equal((await real.everybody(0)).players.at(-1).score, best);
+});
+
+test("everybody who scored is on the list, which comes in pieces and is read once for all", async () => {
+  const { url, real, asked, skip } = await serve();
+  for (let i = 0; i < 120; i++) {
+    await real.register({ id: `p${i}`, token: `t${i}`, name: `P ${i}`, nameId: `p${i}` });
+    if (i) await real.record(`p${i}`, { score: 1000 - i, planets: 30 });
+  }
+  const watcher = await connect(url);
+  const a = await connect(url);
+  assert.equal(a.welcome.everybody, true);
+  const { me } = await a.join("Low");
+  const none = await a.ask({ t: "everybody", from: 0 }, "everybody");
+  assert.deepEqual([none.total, none.place, none.players.length], [119, null, 50]); // no score, so not on it
+  const over = await trip(a, a.welcome.game, skip, 4);
+  asked.length = 0;
+  const first = await a.ask({ t: "everybody", from: 0 }, "everybody");
+  assert.deepEqual([first.from, first.total, first.place, first.players[0].name], [0, 120, 120, "P 1"]);
+  const last = await a.ask({ t: "everybody", from: 100 }, "everybody");
+  assert.equal(last.players.length, 20);
+  assert.deepEqual(last.players.at(-1), { id: me.id, name: "Low", score: over.score, planets: last.players.at(-1).planets });
+  const beyond = await a.ask({ t: "everybody", from: 5000 }, "everybody");
+  assert.deepEqual([beyond.total, beyond.players], [120, []]);
+  assert.equal((await watcher.ask({ t: "everybody", from: 0 }, "everybody")).place, null);
+  await watcher.ask({ t: "everybody", from: 100 }, "everybody");
+  assert.deepEqual(asked, ["everybody", "place", "everybody"]);
+  await a.ask({ t: "join", name: "Lower" }, "joined"); // what changes here is seen at once
+  assert.equal((await a.ask({ t: "everybody", from: 100 }, "everybody")).players.at(-1).name, "Lower");
+  assert.ok(!JSON.stringify(a.got).includes("nameId"));
+});
+
+test("a piece of the list that can't be read doesn't end the line", async () => {
+  const { url, real, skip } = await serve();
+  const a = await connect(url);
+  const { everybody } = real;
+  real.everybody = async () => { throw new Error("no answer"); };
+  assert.equal((await a.ask({ t: "everybody", from: 0 }, "everybody")).stale, true);
+  real.everybody = everybody;
+  skip(1);
+  assert.equal((await a.ask({ t: "everybody", from: 0 }, "everybody")).total, 0);
+  for (let i = 0; i < 5; i++) a.say({ t: "everybody", from: [7, -50, 1.5, "0", null][i] });
+  await new Promise((done) => a.socket.once("close", done));
 });
 
 test("a worse trip than the best one isn't written down", async () => {

@@ -228,7 +228,7 @@ test("a life star used on one device is gone on the other", async () => {
   assert.equal((await connect(urls[0], { token })).me.stars, 0);
 });
 
-test("a best score below the top ten is kept for somebody with a PIN, and only for them", async () => {
+test("a best score below the top ten is kept, with a PIN or without", async () => {
   const { real } = await serve();
   const store = createSparingStore(real);
   for (let i = 0; i < 10; i++) {
@@ -243,12 +243,11 @@ test("a best score below the top ten is kept for somebody with a PIN, and only f
   for (const id of ["p", "q"]) await store.register({ id, token: id, name: `Name ${id}`, nameId: `name ${id}` });
   await fly("p", "one", 12);
   await fly("q", "two", 12);
-  assert.equal((await real.about("p")).best, 0);
-  await store.setPin("p", "salt.hash", "p"); // what this server has seen is kept from here on
+  await store.setPin("p", "salt.hash", "p");
   assert.equal((await real.about("p")).best, 12);
   await fly("p", "three", 20);
   await fly("q", "four", 20);
-  assert.deepEqual([(await real.about("p")).best, (await real.about("q")).best], [20, 0]);
+  assert.deepEqual([(await real.about("p")).best, (await real.about("q")).best], [20, 20]);
   const boards = await real.changes();
   await fly("p", "five", 21);
   assert.equal(await real.changes(), boards); // the board is the same, so nobody has to read it again
