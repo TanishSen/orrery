@@ -2,7 +2,7 @@
 // that may forget. server/redis.js does the same for many servers at once.
 
 import { randomBytes } from "node:crypto";
-import { DEVICES, KEEP, NOBODY, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
+import { DEVICES, KEEP, NOBODY, PIECE, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
 
 const byValue = (a, b) => b.value - a.value || (a.id < b.id ? 1 : -1);
 
@@ -28,6 +28,11 @@ export function createMemoryStore({ now = Date.now } = {}) {
   const ranked = () => [...scores()].map(([id, value]) => ({ id, value })).sort(byValue);
   const ever = () => [...players.values()].filter((p) => p.best).map((p) => ({ id: p.id, value: p.value })).sort(byValue);
   const place = (list, id) => list.findIndex((p) => p.id === id) + 1 || null;
+
+  function shown({ id }) {
+    const { name, best, planets } = players.get(id);
+    return { id, name, score: best, planets };
+  }
 
   function sweep() {
     const time = now();
@@ -272,12 +277,15 @@ export function createMemoryStore({ now = Date.now } = {}) {
       return ids.map((id) => ({ rank: place(list, id), score: Math.floor(scores().get(id) ?? 0) }));
     },
 
-    async board() {
-      return ever().slice(0, SHOWN).map(({ id }) => {
-        const { name, best, planets } = players.get(id);
-        return { id, name, score: best, planets };
-      });
+    board: async () => ever().slice(0, SHOWN).map(shown),
+
+    // A piece of the list of everybody who ever scored, from the one after `from` on.
+    async everybody(from) {
+      const all = ever();
+      return { total: all.length, players: all.slice(from, from + PIECE).map(shown) };
     },
+    // Where a player stands on that list, or null.
+    place: async (id) => place(ever(), id),
 
     // Mixed into addresses before they are counted, so a count can't be traced back.
     salt: async () => salt,

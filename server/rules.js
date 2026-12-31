@@ -2,6 +2,7 @@
 
 export const TOP = 5; // players in the small live panel
 export const SHOWN = 10; // players on the all-time board
+export const PIECE = 50; // players in one piece of the whole list
 export const DAY = 24 * 60 * 60 * 1000;
 export const KEEP = 365 * DAY; // a player who stays away this long is forgotten
 export const DEVICES = 10; // that a player can sign in on with a PIN, besides the first

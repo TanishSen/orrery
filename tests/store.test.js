@@ -224,6 +224,31 @@ for (const [kind, make] of Object.entries(makers)) {
       const me = await fly("Asha", flight(4, { planets: 3 }));
       assert.deepEqual([me.best, me.trips, me.rank], [9, 2, 2]);
       assert.deepEqual((await store.board()).map((p) => [p.name, p.score, p.planets]), [["Ravi", 20, 15], ["Asha", 9, 8]]);
+      assert.deepEqual(await store.everybody(0), { total: 2, players: await store.board() });
+      assert.deepEqual(await store.everybody(50), { total: 2, players: [] });
+      assert.deepEqual([await store.place("id-Ravi"), await store.place("id-Asha"), await store.place("id-Zero")], [1, 2, null]);
+    });
+
+    test("the whole list comes in pieces, and shows what has changed since", async () => {
+      const everyone = Array.from({ length: 63 }, (_, i) => `P${i}`);
+      const { store } = await setUp(...everyone, "New");
+      for (const [i, name] of everyone.entries()) await store.record(`id-${name}`, { score: 100 - i, planets: 9 });
+      const [first, second] = [await store.everybody(0), await store.everybody(50)];
+      assert.deepEqual([first.total, first.players.length, second.total, second.players.length], [63, 50, 63, 13]);
+      assert.deepEqual([...first.players, ...second.players].map((p) => p.name), everyone);
+      assert.deepEqual(second.players[0], { id: "id-P50", name: "P50", score: 50, planets: 9 });
+      assert.deepEqual(await store.everybody(0), first); // the same when it is read again
+
+      await store.rename("id-P1", "Meera", "meera");
+      await store.record("id-P60", { score: 500, planets: 25 });
+      await store.record("id-New", { score: 1, planets: 2 });
+      await store.forget("id-P2");
+      const now = await store.everybody(0);
+      assert.deepEqual(now.players.slice(0, 4).map((p) => [p.name, p.score, p.planets]), [["P60", 500, 25], ["P0", 100, 9], ["Meera", 99, 9], ["P3", 97, 9]]);
+      assert.deepEqual((await store.board())[0].name, "P60");
+      assert.equal(now.total, 63);
+      assert.equal(await store.place("id-New"), 63);
+      assert.equal(await store.place("id-P2"), null);
     });
 
     test("a forgotten player leaves nothing behind", async () => {
