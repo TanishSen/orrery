@@ -64,13 +64,14 @@ export function createLive({ address, board, store }) {
   // is closed before that.
   function keep() {
     if (!trip?.over) return store.remove("trip");
-    const { game, run, step } = trip;
-    store.set("trip", JSON.stringify({ game, run, step }));
+    const { game, run, step, v } = trip;
+    store.set("trip", JSON.stringify({ game, run, step, v }));
   }
   function kept() {
     try {
-      const { game, run, step } = JSON.parse(store.get("trip"));
-      return isRun(run) ? { game, run, step, told: 0, held: 0, begun: false, over: true, done: true } : null;
+      // One that was saved without its rules was flown by version 3.
+      const { game, run, step, v = 3 } = JSON.parse(store.get("trip"));
+      return isRun(run) ? { game, run, step, v, told: 0, held: 0, begun: false, over: true, done: true } : null;
     } catch {
       return null;
     }
@@ -401,7 +402,7 @@ export function createLive({ address, board, store }) {
     if (!trip) return;
     const { wide, start } = trip.run;
     if (brief && !trip.over) return; // all of it at the end
-    say({ t: "start", game: trip.game, wide, start });
+    say({ t: "start", game: trip.game, wide, start, ...(trip.v !== VERSION && { v: trip.v }) });
     trip.begun = true;
     trip.told = 0;
     if (trip.step > Math.max(0, start)) tell();
@@ -455,7 +456,7 @@ export function createLive({ address, board, store }) {
     // The game with this run has begun. Only a game with the server's seed counts.
     begin(run, step) {
       if (!ticket || ticket.seed !== run.seed) return false;
-      trip = { game: ticket.id, run, step, told: 0, held: 0, begun: false, over: false, done: false };
+      trip = { game: ticket.id, run, step, v: VERSION, told: 0, held: 0, begun: false, over: false, done: false };
       ticket = null;
       if (brief) return true;
       say({ t: "start", game: trip.game, wide: run.wide, start: run.start });

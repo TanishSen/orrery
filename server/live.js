@@ -427,17 +427,21 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       conn.send({ t: "forgotten", next: await issue(conn) });
     },
 
-    async start(conn, { game, wide, start }) {
+    // `v` says which rules a trip was flown by, when they are not the ones this line said
+    // hello with: one that was saved on the device before an update.
+    async start(conn, { game, wide, start, v }) {
       if (!conn.player || conn.game?.id !== game) return;
       if (conn.trip) return;
-      if (!conn.rules.isStart({ seed: conn.game.seed, wide, start })) return conn.strike();
+      if (v !== undefined && !Object.hasOwn(rules, v)) return giveUp(conn, "That trip could not be checked.");
+      const by = v === undefined ? conn.rules : rules[v];
+      if (!by.isStart({ seed: conn.game.seed, wide, start })) return conn.strike();
       if (start > possible(conn.game.at)) return giveUp(conn, "That trip could not be checked.");
       for (const other of conns) if (other !== conn && other.game?.id === game) await park(other);
       const begun = await store.begin(game, conn.player.id, { wide, start });
       if (!begun) return (await ended(conn)) || giveUp(conn, "That game was already used.");
       conn.game = begun;
       // Whatever was flown on an earlier connection stays as it was.
-      const trip = new conn.rules.Trip(begun);
+      const trip = new by.Trip(begun);
       trip.releases = begun.releases;
       trip.lives = begun.lives;
       // The ones it carried on with before were paid for then.

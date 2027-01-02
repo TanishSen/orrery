@@ -9,6 +9,7 @@ import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { fly } from "../tests/fly.js";
+import { VERSION } from "../server/versions.js";
 
 const LINGER = 1000; // as in src/live.js
 // An answer that never comes ends the whole test, and says so.
@@ -83,7 +84,7 @@ async function visit() {
         seen.lines++;
         from = performance.now();
         most = Math.max(most, ++now);
-        line.say({ t: "hello", v: 3, ...hello });
+        line.say({ t: "hello", v: VERSION, ...hello });
       });
       socket.on("message", (data) => {
         const message = JSON.parse(data);
