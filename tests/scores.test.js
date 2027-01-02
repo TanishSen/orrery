@@ -7,6 +7,7 @@ import { startServer } from "../server/index.js";
 import { createMemoryStore } from "../server/memory.js";
 import { createRedisStore } from "../server/redis.js";
 import { RULES, VERSION } from "../server/versions.js";
+import * as engine3 from "../server/past/3/engine.js";
 import { fly } from "./fly.js";
 
 const { REDIS_URL } = process.env;
@@ -65,9 +66,9 @@ async function connect(url, { token, game, v } = {}) {
 }
 
 // Flies a whole game, and moves the clock on by as long as it took.
-async function trip(player, game, skip, goal) {
-  const { run, news, steps } = fly({ seed: game.seed, goal });
-  player.say({ t: "start", game: game.id, wide: run.wide, start: run.start });
+async function trip(player, game, skip, goal, { rules, v } = {}) {
+  const { run, news, steps } = fly({ seed: game.seed, goal, rules });
+  player.say({ t: "start", game: game.id, wide: run.wide, start: run.start, v });
   await player.ask({ t: "beat" }, "beat");
   skip((steps / 120) * 1000);
   const from = player.got.length;
@@ -269,6 +270,19 @@ test("trips flown by the rules before the newest ones still count", async () => 
   const older = new WebSocket(url);
   older.on("open", () => older.send(JSON.stringify({ t: "hello", v: VERSION - 2 })));
   assert.equal(await new Promise((done) => older.once("close", done)), 4002);
+});
+
+// The server as it is, and trips as version 3 really flew them. `trip` fails if the
+// score the server works out is any other.
+test("a trip flown by version 3 counts, from an old app or saved before an update", async () => {
+  const { url, real, skip } = await serve();
+  const app = await connect(url, { v: 3 });
+  await app.join("Old App");
+  await trip(app, app.welcome.game, skip, 20, { rules: engine3 });
+  const updated = await connect(url);
+  await updated.join("Updated");
+  await trip(updated, updated.welcome.game, skip, 20, { rules: engine3, v: 3 });
+  assert.deepEqual((await real.board()).map((p) => p.name).sort(), ["Old App", "Updated"]);
 });
 
 test("a name can be reported by a player, and a removed one is not offered with a number", async () => {

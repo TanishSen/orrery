@@ -1,8 +1,10 @@
 // Plays a game the way the page does, and writes down the run as it goes.
-import { STEP, createGame, release, shouldRelease, step, takeOver } from "../src/engine.js";
+import * as engine from "../src/engine.js";
 import { headingOf } from "../src/replay.js";
 
-export function fly({ seed, wide = true, start = -1, goal = 8, wait = 0.55 }) {
+// `rules` are older ones, for a trip as an app flies it that has no others yet.
+export function fly({ seed, wide = true, start = -1, goal = 8, wait = 0.55, rules = engine }) {
+  const { STEP, createGame, release, shouldRelease, step, takeOver } = rules;
   const game = createGame({ seed, heading: headingOf(wide), demo: start >= 0 });
   const run = { seed, wide, start, releases: [] };
   const news = []; // what the page would tell the server, as it happens
