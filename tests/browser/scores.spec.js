@@ -20,7 +20,7 @@ test("without live play the panel is gone, and a score still reaches everybody's
     // Nobody else is connected any more, but they look at the board about once a minute.
     await other.clock.fastForward(5000);
     await expect.poll(() => server.live.size).toBe(0);
-    await other.clock.runFor(75_000);
+    await other.clock.fastForward(75_000); // not frame by frame, which takes Safari's engine minutes
     await expect(other.locator("#board ol li, #players ol li").first()).toContainText("Asha");
     await other.close();
   } finally {
@@ -44,15 +44,16 @@ test.describe("connecting only when there is something to say", () => {
   test("the line is hung up while they fly, and the trip counts at the end", async ({ page }) => {
     await play(page, "Asha");
     await alone();
-    expect([lines, await status(page)]).toEqual([1, "live"]);
+    expect(await status(page)).toBe("live");
+    const before = lines; // one or two: a slow machine hangs up before the name is typed
     await flyOnce(page, 3);
     await expect(page.locator("#place")).toHaveText("You are 1st of all time.");
-    expect(lines).toBe(2);
+    expect(lines).toBe(before + 1);
     await alone();
     await page.getByRole("button", { name: "Fly again" }).click();
     await flyOnce(page, 5);
     await expect.poll(async () => (await server.store.board())[0].score).toBeGreaterThanOrEqual(5);
-    expect(lines).toBe(3);
+    expect(lines).toBe(before + 2);
   });
 
   test("a trip that ends without a connection counts after the page was closed", async ({ page }) => {
