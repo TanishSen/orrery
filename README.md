@@ -77,7 +77,7 @@ browser ◀── today's best, who is here ── every server ◀── one ch
 
 **Ranks.** The panel ranks each player's best score of the day (UTC), counting the trip they are on. The title screen ranks the best of all time, and the server can list everybody who ever scored, fifty at a time. A tie goes to whoever got there first.
 
-**What is kept.** A random id, the name, the best score, and totals of trips, catches, grazes and leaps, for a year after the last visit. The browser holds a random secret, so a player is still themselves after a reload, and the server only keeps its hash. An address is hashed with a salt that changes every day, used to slow down floods, and dropped within ten minutes. Nobody else ever sees it. The Privacy button on the title screen says all this, and can forget a player at once.
+**What is kept.** A random id, the name, the best score, and totals of trips, catches, grazes and leaps, for a year after the last visit. The browser holds a random secret, so a player is still themselves after a reload, and the server only keeps its hash. An address is hashed with a salt that changes every day, used to slow down floods, and dropped within ten minutes. Nobody else ever sees it. The Privacy button on the title screen says all this, and can forget a player at once. [`privacy.html`](privacy.html), [`support.html`](support.html) and [`delete.html`](delete.html) are the same for people who come without the game.
 
 **What it can't stop.** A program that plays the game well, in real time, looks like a person who plays well.
 

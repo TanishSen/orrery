@@ -1,6 +1,6 @@
 {
   "name": "orrery",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "private": true,
   "type": "module",
   "description": "A one-tap game about a comet and the planets that catch it",
@@ -18,6 +18,9 @@
   },
   "files": [
     "index.html",
+    "privacy.html",
+    "support.html",
+    "delete.html",
     "src",
     "server",
     "css",

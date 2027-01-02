@@ -20,6 +20,7 @@ import { createSparingStore } from "./sparing.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SERVED = /^\/(src|css|fonts|assets)\/[\w./-]+$/;
+const PAGES = /^\/(privacy|support|delete)$/; // for reading only, each a file of its own
 const TYPES = {
   ".avif": "image/avif",
   ".css": "text/css",
@@ -62,6 +63,11 @@ export async function startServer({ port = 4173, host = "127.0.0.1", store, demo
         const players = await live.board();
         response.writeHead(200, { ...HEADERS, "content-type": "application/json" });
         return response.end(JSON.stringify({ players }));
+      }
+      if (PAGES.test(pathname)) {
+        const page = await readFile(join(ROOT, `${pathname}.html`));
+        response.writeHead(200, { ...HEADERS, "content-type": TYPES[".html"] });
+        return response.end(page);
       }
       if (!SERVED.test(pathname) || normalize(pathname) !== pathname) throw new Error("not here");
       const file = await readFile(join(ROOT, pathname));
