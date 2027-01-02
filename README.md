@@ -46,6 +46,8 @@ It is plain JavaScript on a canvas, with no framework and no build step.
 | [`src/buzz.js`](src/buzz.js) | A short vibration for each catch, on phones that let a page ask for one. |
 | [`server/live.js`](server/live.js) | Who is here, what they are flying, and who is ahead. |
 | [`server/redis.js`](server/redis.js) | Keeps it all in Redis, so many servers show one game. [`server/memory.js`](server/memory.js) does the same for one server. |
+| [`server/tickets.js`](server/tickets.js) | Signs the ticket of each game, and knows its own again. |
+| [`server/versions.js`](server/versions.js) | Which rules of flight the server can check trips by. |
 | [`server/index.js`](server/index.js) | Serves the game and live play together. |
 
 - **It can always be won.** A test plays 50 games up to planet 80 and checks that every planet can be reached.
@@ -79,7 +81,9 @@ browser ◀── today's best, who is here ── every server ◀── one ch
 
 **What it can't stop.** A program that plays the game well, in real time, looks like a person who plays well.
 
-**Scores only.** Live play asks a lot of the database: every change is dozens of commands. With `SCORES_ONLY=1` (or `together: false` and [`server/sparing.js`](server/sparing.js)) the panel is gone, trips are followed in the server's memory, and the database only hears of new players, of life stars and of best scores, and is asked for the whole list where somebody looks at it. The server still flies every trip again.
+**Scores only.** Live play asks a lot of the database: every change is dozens of commands. With `SCORES_ONLY=1` (or `together: false` and [`server/sparing.js`](server/sparing.js)) the panel is gone, and so is the line between trips: a page connects for a second or two to begin, to hand in a trip or to read the list, and hangs up again. Each game has a ticket that the server has signed, good for a day and for one trip, so any server can take it. The server still flies every trip again. A trip that ends without a connection waits in the browser. While nobody is connected, the page asks `/board` for the top players once a minute.
+
+**New rules, old pages.** The server can check trips by the rules of an earlier version too. Run `npm run keep-rules` before the rules of flight change. A page or app with rules the server doesn't know is told so, and keeps its scores on the device.
 
 The keys in Redis are listed at the top of [`server/redis.js`](server/redis.js). They make themselves, so there is nothing to migrate.
 
@@ -95,6 +99,7 @@ npm test               # the rules, the stones and the live server
 npx playwright install chromium
 npm run test:browser   # real browsers play against each other
 npm run crowd -- 100 40   # 100 players made of code, for 40 seconds
+npm run visits -- 500 45  # the same where they hang up between trips, and what each trip costs
 npm run preview        # redraws the moving picture above
 ```
 
@@ -106,9 +111,11 @@ npm run preview        # redraws the moving picture above
 | `ORIGINS` | Other sites whose pages may connect, with commas between. |
 | `TRUST_PROXY` | `1` behind a proxy that sets `X-Forwarded-For`. |
 
-To take a name off the boards for good, so that nobody can use it again:
+Players can report a name. Nothing happens by itself: this shows the reports, and lets a name stay or takes it off the boards for good, so that nobody can use it again.
 
 ```sh
+REDIS_URL=... npm run reports
+REDIS_URL=... npm run reports -- fine "The name"
 REDIS_URL=... npm run remove-name -- "The name"
 ```
 

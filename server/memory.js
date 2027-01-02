@@ -2,7 +2,7 @@
 // that may forget. server/redis.js does the same for many servers at once.
 
 import { randomBytes } from "node:crypto";
-import { DEVICES, KEEP, NOBODY, PIECE, SHOWN, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
+import { DEVICES, KEEP, NOBODY, PIECE, SHOWN, TICKET_LIFE, TOP, TRIP_LIFE, dayOf, rankEver, rankToday } from "./rules.js";
 
 const byValue = (a, b) => b.value - a.value || (a.id < b.id ? 1 : -1);
 
@@ -12,12 +12,15 @@ export function createMemoryStore({ now = Date.now } = {}) {
   const names = new Map(); // name id -> player id, or "removed"
   const trips = new Map();
   const seats = new Map(); // player id -> who is here, and what they are doing
+  const flown = new Map(); // trips on signed tickets that are over -> { player, score, until }
+  const reported = new Map(); // player id -> { at, whys } of those whose names were reported
   const counts = new Map(); // for the limits
   const hearers = new Set();
   let today = { day: "", scores: new Map() };
   let v = 0;
   let boards = 0;
   const salt = randomBytes(16).toString("hex");
+  const key = randomBytes(32).toString("base64url");
 
   function scores() {
     const day = dayOf(now());
@@ -42,7 +45,7 @@ export function createMemoryStore({ now = Date.now } = {}) {
       if ((scores().get(id) ?? 1) < 1) scores().delete(id);
     }
     for (const [id, trip] of trips) if (trip.until < time) trips.delete(id);
-    for (const [key, count] of counts) if (count.until < time) counts.delete(key);
+    for (const list of [counts, flown]) for (const [key, { until }] of list) if (until < time) list.delete(key);
     for (const p of players.values()) if (p.seen + KEEP < time) forget(p.id);
   }
 
@@ -52,6 +55,7 @@ export function createMemoryStore({ now = Date.now } = {}) {
     if (names.get(player.nameId) === id) names.delete(player.nameId);
     for (const [token, owner] of tokens) if (owner === id) tokens.delete(token);
     counts.delete(`pin ${id}`);
+    reported.delete(id);
     players.delete(id);
     seats.delete(id);
     if (scores().delete(id) || player.best) boards++;
@@ -80,8 +84,14 @@ export function createMemoryStore({ now = Date.now } = {}) {
     };
   }
 
+  function better(player, score, planets) {
+    Object.assign(player, { best: score, planets, value: rankEver(score, now()) });
+    if (place(ever(), player.id) <= SHOWN) boards++;
+  }
+
   const store = {
     about: async (id) => about(id),
+    who: (token) => store.find(token),
 
     async find(token) {
       const id = tokens.get(token);
@@ -136,9 +146,11 @@ export function createMemoryStore({ now = Date.now } = {}) {
       if (tokens.get(token) === id) tokens.delete(token);
     },
 
-    // How many life stars a player has, or null if the token isn't theirs any more.
+    // What a player has now, or null if the token isn't theirs any more.
     async check(token, id) {
-      return tokens.get(token) === id ? { stars: players.get(id).stars } : null;
+      if (tokens.get(token) !== id) return null;
+      const { name, best, planets, stars, pin } = players.get(id);
+      return { name, best, planets, stars, pin: Boolean(pin) };
     },
 
     // Counts tries at a PIN, until `forgive`.
@@ -162,6 +174,23 @@ export function createMemoryStore({ now = Date.now } = {}) {
       if (had) await store.forget(id);
       return had;
     },
+
+    removed: async (nameId) => names.get(nameId) === "removed",
+
+    // Somebody thinks that a name shouldn't be shown. Returns false if nobody has it now.
+    async report(id, by, why) {
+      if (!players.has(id)) return false;
+      const whys = reported.get(id)?.whys ?? new Map();
+      reported.set(id, { at: now(), whys: whys.set(by, why) });
+      return true;
+    },
+    // All reported names that nobody has looked at, the latest first.
+    async reports() {
+      const all = [...reported].map(([id, { at, whys }]) => ({ id, name: players.get(id).name, whys: [...whys.values()], at }));
+      return all.sort((a, b) => b.at - a.at);
+    },
+    // The name is fine.
+    settle: async (id) => void reported.delete(id),
 
     async taken(list) {
       return list.map((nameId) => names.has(nameId));
@@ -202,44 +231,25 @@ export function createMemoryStore({ now = Date.now } = {}) {
       player.grazes += grazes;
       player.leaps += leaps;
       player.stars = Math.max(0, player.stars + stars);
-      if (score > player.best) {
-        Object.assign(player, { best: score, planets, value: rankEver(score, now()) });
-        if (place(ever(), playerId) <= SHOWN) boards++;
-      }
+      if (score > player.best) better(player, score, planets);
       return about(playerId);
     },
 
-    async keepTrip(trip) {
-      const old = trips.get(trip.id);
-      if (old?.done || old?.step > trip.step) return;
-      trips.set(trip.id, { ...trip, releases: [...trip.releases], until: now() + TRIP_LIFE });
-    },
-
-    // A best score alone, for a trip that isn't kept here.
-    async record(id, { score, planets }) {
-      const player = players.get(id);
-      if (!player) return false;
-      if (score > player.best) {
-        Object.assign(player, { best: score, planets, value: rankEver(score, now()) });
-        if (place(ever(), id) <= SHOWN) boards++;
-      }
-      return true;
-    },
-
-    // Life stars earned or used. Returns how many there are now, or null for nobody.
-    async addStars(id, n) {
-      const player = players.get(id);
-      return player ? (player.stars = Math.max(0, player.stars + n)) : null;
+    // Ends a trip that was flown on a signed ticket, once. Returns what the player has now,
+    // or { flown } with who ended it and the score if that happened before, or null for nobody.
+    async land(id, playerId, { score, planets, stars = 0 }, life = TICKET_LIFE) {
+      const player = players.get(playerId);
+      if (!player) return null;
+      if (flown.get(id)?.until > now()) return { flown: { player: flown.get(id).player, score: flown.get(id).score } };
+      flown.set(id, { player: playerId, score, until: now() + life });
+      if (score > player.best) better(player, score, planets);
+      player.stars = Math.max(0, player.stars + stars);
+      return { best: player.best, planets: player.planets, stars: player.stars };
     },
     stars: async (id) => players.get(id)?.stars ?? 0,
 
-    // Ends a kept trip, once. Returns false if that has happened already.
-    async claim(id, score) {
-      const trip = trips.get(id);
-      if (trip?.done) return false;
-      if (trip) Object.assign(trip, { done: true, score });
-      return true;
-    },
+    // What tickets are signed with, the same for every server.
+    key: async () => key,
 
     // Goes up whenever the board may have changed.
     changes: async () => boards,

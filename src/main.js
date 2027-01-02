@@ -57,7 +57,7 @@ const board = createBoard(store);
 const buzz = createBuzz(store);
 const panel = createPanel({ store, quiet });
 const meta = document.querySelector('meta[name="live"]');
-const live = createLive({ address: meta?.content, store });
+const live = createLive({ address: meta?.content, board: meta?.dataset.boardAt, store });
 page.toggleAttribute("data-scores-only", Boolean(meta?.hasAttribute("data-scores-only"))); // no live panel
 const DEMO_LIMIT = 30 * 60 * 120; // steps. After half an hour the demo starts over
 
@@ -135,7 +135,7 @@ function offerWho() {
 let joining = false;
 async function start() {
   if (joining || (mode === "title" && !readName())) return;
-  if (live.me?.name !== name || (mode === "over" && !live.ticket)) {
+  if (live.me?.name !== name || !live.ticket) {
     const from = mode;
     joining = true;
     page.toggleAttribute("data-joining", true);
@@ -213,11 +213,11 @@ function answer(yes) {
     live.progress(run, steps);
     return showStars();
   }
-  live.done(run);
   end();
 }
 
 function end() {
+  live.done(run);
   const record = game.score > best;
   if (record) {
     best = game.score;
@@ -394,7 +394,7 @@ function advance(dt) {
         }
       }
       if (event.type === "lost") lostStep = steps;
-      if (mode === "play") live.progress(run, steps);
+      if (mode === "play") live.progress(run, steps, event.type === "lost");
     }
   }
   if (mode === "title" && steps > DEMO_LIMIT) {
@@ -475,10 +475,10 @@ for (const dialog of document.querySelectorAll("dialog")) {
   // A dialog fills the screen, so a tap that misses what it says closes it.
   dialog.addEventListener("click", (event) => event.target.closest("[data-board], .prose") || dialog.close());
 }
-$("forget").addEventListener("click", () => {
+$("forget").addEventListener("click", async () => {
   const done = live.forget();
   forgetHere();
-  if (!done) {
+  if (!(await done)) {
     $("forget-later").textContent = "You are not connected now. You will be forgotten as soon as this page is open with a connection.";
     return;
   }
@@ -578,8 +578,9 @@ onSubmit($("signin-form"), async (form) => {
   $("say").textContent = `You are playing as ${me.name}.`;
 });
 
-$("sign-out")?.addEventListener("click", () => {
-  if (!live.signOut()) return tellIn($("pin-form"), "You are not connected now. Try again in a moment.");
+$("sign-out")?.addEventListener("click", async () => {
+  const { problem } = await live.signOut();
+  if (problem) return tellIn($("pin-form"), problem);
   forgetHere();
   $("profile").close();
   $("say").textContent = "You are signed out on this device.";

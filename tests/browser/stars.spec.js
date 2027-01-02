@@ -21,7 +21,7 @@ async function withStar(page, server) {
   await expect(mode(page)).toHaveAttribute("data-mode", "over"); // no star, no question
   await expect(page.locator("#ask")).toBeHidden();
   await expect.poll(() => id(server)).toBeTruthy();
-  await server.store.addStars(await id(server), 1);
+  await server.store.land("gift", await id(server), { score: 0, planets: 0, stars: 1 });
   await page.reload();
   await expect(page.locator("#tip")).toHaveText("You have 1 life star.");
   await play(page);
