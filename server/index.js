@@ -56,7 +56,12 @@ export async function startServer({ port = 4173, host = "127.0.0.1", store, demo
       if (pathname === "/") {
         const page = await readFile(join(ROOT, "index.html"), "utf8");
         response.writeHead(200, { ...HEADERS, "content-type": TYPES[".html"] });
-        return response.end(page.replace("</head>", `  <meta name="live" content="/live"${scoresOnly ? " data-scores-only" : ""} />\n  </head>`));
+        return response.end(page.replace("</head>", `  <meta name="live" content="/live"${scoresOnly ? ' data-board-at="/board" data-scores-only' : ""} />\n  </head>`));
+      }
+      if (pathname === "/board") {
+        const players = await live.board();
+        response.writeHead(200, { ...HEADERS, "content-type": "application/json" });
+        return response.end(JSON.stringify({ players }));
       }
       if (!SERVED.test(pathname) || normalize(pathname) !== pathname) throw new Error("not here");
       const file = await readFile(join(ROOT, pathname));

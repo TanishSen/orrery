@@ -1,6 +1,6 @@
 {
   "name": "orrery",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "private": true,
   "type": "module",
   "description": "A one-tap game about a comet and the planets that catch it",
@@ -11,7 +11,10 @@
     "test:browser": "playwright test --project desktop",
     "preview": "node scripts/preview.js",
     "remove-name": "node server/remove.js",
-    "crowd": "node scripts/crowd.js"
+    "reports": "node server/reports.js",
+    "keep-rules": "node scripts/keep-rules.js",
+    "crowd": "node scripts/crowd.js",
+    "visits": "node scripts/visits.js"
   },
   "files": [
     "index.html",

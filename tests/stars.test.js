@@ -149,7 +149,7 @@ for (const scoresOnly of [true, false]) {
     const over = await a.ask(part(game, first, 0), "over");
     assert.equal(over.score, first.ends[0].score);
     assert.equal(over.me.stars, 0);
-    await real.addStars(me.id, 1);
+    await real.land("gift", me.id, { score: 0, planets: 0, stars: 1 });
 
     const b = await connect(url);
     b.socket.close();
@@ -173,8 +173,9 @@ test("nobody can carry on without a star by sending everything at once", async (
   await a.ask({ t: "join", name: "Cheat" }, "joined");
   const flown = fly(game.seed, [8, 20]);
   await begin(a, game, skip, flown);
-  await a.ask(part(game, flown, 1), "void");
-  assert.deepEqual(await real.board(), []);
+  const over = await a.ask(part(game, flown, 1), "over"); // it counts until the comet was lost
+  assert.deepEqual([over.score, over.me.stars], [flown.ends[0].score, 0]);
+  assert.deepEqual((await real.board()).map((p) => p.score), [flown.ends[0].score]);
 });
 
 test("saying no, saying nothing and leaving all end the trip with its score", async () => {
@@ -215,7 +216,8 @@ test("a trip that carried on moves to another server, and its stars count once",
   const over = await b.ask(part(game, flown, 1), "over");
   assert.equal(over.score, flown.ends[1].score);
   // The first server still knows the trip, and can't count it again.
-  await a.ask(part(game, flown, 1), "void");
+  const same = await a.ask(part(game, flown, 1), "over");
+  assert.deepEqual([same.score, same.me.stars], [over.score, over.me.stars]);
   assert.equal((await real.about(me.id)).stars, over.me.stars);
 });
 

@@ -27,6 +27,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run crowd -- 50 20
+      - run: npm run visits -- 50 15
 
   browser:
     name: ${{ matrix.project }} ${{ matrix.part }}

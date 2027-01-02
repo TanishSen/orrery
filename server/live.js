@@ -7,21 +7,22 @@
 //
 // Nothing a browser says about its score is believed. It is handed the seed of its
 // next game, says when the player let go, and the same game is flown again here.
+//
+// With `together: false` a browser may hang up while it flies, and say it all at the end. A
+// server that is paid for by the time anybody is connected then costs next to nothing.
 
 import { createHash, randomBytes, randomInt } from "node:crypto";
 import { nameId, tidyName } from "../src/names.js";
 import { pinProblem } from "../src/pins.js";
-import { HOUR, MOST_RELEASES, Trip, isLives, isStart } from "../src/replay.js";
-import { MOST_LIVES, earned } from "../src/stars.js";
 import { freeName, nameTrouble } from "./names.js";
 import { matches, scramble } from "./pins.js";
 import { DAY, NOBODY, PIECE, TRIP_LIFE, dayOf } from "./rules.js";
+import { RULES, VERSION } from "./versions.js";
 
-export const VERSION = 3; // goes up when the rules of flight change. src/live.js has the same
+export { VERSION };
 export const LARGEST = 64 * 1024; // of one message, in bytes. A long trip is about 20 KB
 const STEPS = 120; // a second
 const MILESTONE = 25; // points between one mention and the next
-const LIFE = TRIP_LIFE - 60_000; // of a trip, and a minute less than the store keeps it
 const STRETCH = 100 * STEPS; // flown again in one go, before anybody else gets a turn
 
 const TIMES = {
@@ -37,24 +38,28 @@ const TIMES = {
 };
 
 const LIMITS = {
-  visits: 60, // connections a minute from one address
-  joins: 20, // new players in ten minutes from one address
+  visits: 300, // connections a minute from one address. Many phones can share one
+  joins: 60, // new players in ten minutes from one address
   renames: 6, // new names in ten minutes for one player
   pins: 5, // new PINs in ten minutes for one player
   signins: 15, // PINs tried in ten minutes from one address
+  reports: 10, // names reported in ten minutes by one player
   tries: 10, // wrong PINs in a day for one player, from anywhere
   burst: 40, // messages at once from one connection
   each: 15, // and how many more it may send each second
 };
+
+const REASONS = ["rude", "private", "unfair"]; // why somebody reports a name
 
 const hash = (text) => createHash("sha256").update(text).digest("hex");
 const whole = (n, most) => Number.isInteger(n) && n >= 0 && n <= most;
 const breathe = () => new Promise((done) => setImmediate(done));
 const hangUp = (socket) => (socket.terminate ? socket.terminate() : socket.close());
 
-export function createLive({ store, demo = false, together = true, times = {}, limits = {}, log = console.error, now = Date.now }) {
+export function createLive({ store, demo = false, together = true, times = {}, limits = {}, rules = RULES, log = console.error, now = Date.now }) {
   const T = { ...TIMES, ...times };
   const L = { ...LIMITS, ...limits };
+  const LIFE = (store.life ?? TRIP_LIFE) - 60_000; // of a trip, and a minute less than the store keeps it
   const conns = new Set();
   let seen = NOBODY; // the newest thing everybody should see
   let sent = ""; // what the browsers have
@@ -240,8 +245,9 @@ export function createLive({ store, demo = false, together = true, times = {}, l
   }
 
   async function issue(conn) {
-    const game = { id: randomBytes(12).toString("base64url"), seed: randomInt(2 ** 31), at: now() };
-    await store.openTrip(game);
+    // A signed ticket doesn't have to be written down.
+    const game = store.ticket ? await store.ticket() : { id: randomBytes(12).toString("base64url"), seed: randomInt(2 ** 31), at: now() };
+    if (!store.ticket) await store.openTrip(game);
     conn.game = game;
     return { id: game.id, seed: game.seed };
   }
@@ -299,10 +305,11 @@ export function createLive({ store, demo = false, together = true, times = {}, l
   }
 
   const hears = {
-    async hello(conn, { token, game, v: rules = VERSION }) {
+    async hello(conn, { token, game, v: version = VERSION }) {
       if (conn.greeted) return;
-      // A page from before the rules changed would fly trips that don't add up here.
-      if (rules !== VERSION) return conn.bar(4002, "Another version");
+      // Trips flown by rules that aren't known here wouldn't add up.
+      if (!Object.hasOwn(rules, version)) return conn.bar(4002, "Another version");
+      conn.rules = rules[version];
       conn.token = typeof token === "string" ? hash(token) : null;
       conn.player = conn.token ? await store.find(conn.token) : null;
       const { game: next, over } = await keep(conn, game);
@@ -311,7 +318,7 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       const [board] = await Promise.all([store.board(), flush()]);
       const { v, boards, news: _, ...view } = seen;
       conn.greeted = true;
-      conn.send({ t: "welcome", version: VERSION, demo, stale, me: conn.player, game: next, over, board, everybody: true, live: view });
+      conn.send({ t: "welcome", version: VERSION, demo, stale, me: conn.player, game: next, over, board, everybody: true, brief: !together, live: view });
       tellRanks();
     },
 
@@ -359,6 +366,16 @@ export function createLive({ store, demo = false, together = true, times = {}, l
         log("Orrery live, everybody:", error);
         conn.send({ t: "everybody", from, stale: true });
       }
+    },
+
+    // A name that shouldn't be shown to everybody. It is for a person to look at, and
+    // changes nothing by itself, or a few friends could take anybody's name away.
+    async report(conn, { id, why }) {
+      if (!conn.player) return;
+      if (typeof id !== "string" || id.length > 40 || id === conn.player.id || !REASONS.includes(why)) return conn.strike();
+      const many = await store.tooMany("report", conn.player.id, L.reports, 600);
+      if (!many && (await store.report(id, conn.player.id, why))) log(`Orrery live: a name was reported (${why})`);
+      conn.send({ t: "reported", id, problem: many ? "That is a lot of reports. Try again in ten minutes." : undefined });
     },
 
     // Sets the PIN that lets them in on another device. All other devices are signed out,
@@ -413,14 +430,14 @@ export function createLive({ store, demo = false, together = true, times = {}, l
     async start(conn, { game, wide, start }) {
       if (!conn.player || conn.game?.id !== game) return;
       if (conn.trip) return;
-      if (!isStart({ seed: conn.game.seed, wide, start })) return conn.strike();
+      if (!conn.rules.isStart({ seed: conn.game.seed, wide, start })) return conn.strike();
       if (start > possible(conn.game.at)) return giveUp(conn, "That trip could not be checked.");
       for (const other of conns) if (other !== conn && other.game?.id === game) await park(other);
       const begun = await store.begin(game, conn.player.id, { wide, start });
       if (!begun) return (await ended(conn)) || giveUp(conn, "That game was already used.");
       conn.game = begun;
       // Whatever was flown on an earlier connection stays as it was.
-      const trip = new Trip(begun);
+      const trip = new conn.rules.Trip(begun);
       trip.releases = begun.releases;
       trip.lives = begun.lives;
       // The ones it carried on with before were paid for then.
@@ -439,6 +456,7 @@ export function createLive({ store, demo = false, together = true, times = {}, l
     async fly(conn, { game, from, releases, step, lives = [] }) {
       const { trip } = conn;
       if (!trip || conn.game.id !== game) return;
+      const { HOUR, MOST_RELEASES, isLives } = conn.rules;
       if (!whole(from, MOST_RELEASES) || !whole(step, Number.MAX_SAFE_INTEGER) || !Array.isArray(releases) || !isLives(lives)) return conn.strike();
       if (step > HOUR) return giveUp(conn, "That trip was too long to check.");
       if (now() - conn.game.begun > LIFE) return (await ended(conn)) || giveUp(conn, "That trip was open for too long.");
@@ -474,7 +492,11 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       trip.releases.push(...more);
       const flown = await flyOn(trip, step);
       if (conn.trip !== trip) return; // it goes on over another connection
-      if (!flown) return giveUp(conn, "That trip could not be checked.");
+      if (!flown) {
+        // They carried on with a star that isn't there any more. Until then it was a good trip.
+        if (trip.result && trip.lives[trip.lived] === trip.now) return finish(conn, trip);
+        return giveUp(conn, "That trip could not be checked.");
+      }
       if (more.length || carries) conn.flownAt = conn.busyAt = now();
       if (trip.result) return lost(conn, trip);
       const { score } = trip.game;
@@ -509,6 +531,8 @@ export function createLive({ store, demo = false, together = true, times = {}, l
   };
 
   async function refuseTaken(conn, name) {
+    // It was taken away for good, and so would one just like it.
+    if (await store.removed(nameId(name))) return conn.send({ t: "refused", problem: "Pick another name." });
     const other = await freeName(name, store);
     conn.send({ t: "refused", problem: `Somebody else is ${name}.${other ? ` ${other} is free.` : " Pick another."}`, other });
   }
@@ -527,10 +551,11 @@ export function createLive({ store, demo = false, together = true, times = {}, l
   }
 
   // The stars somebody could use now, with the ones from this trip.
-  const starsOf = (conn, trip) => (conn.player.stars ?? 0) + earned(trip.game.score, trip.game.seed) - trip.lived;
+  const starsOf = (conn, trip) => (conn.player.stars ?? 0) + conn.rules.earned(trip.game.score, trip.game.seed) - trip.lived;
 
   // The comet is lost. Whoever has a star may carry on, and has a moment to say so.
   async function lost(conn, trip) {
+    const { MOST_LIVES } = conn.rules;
     if (trip.lived < MOST_LIVES && trip.game.score) await countStars(conn);
     if (conn.trip !== trip) return;
     if (trip.lived >= MOST_LIVES || !trip.game.score || starsOf(conn, trip) < 1) return finish(conn, trip);
@@ -592,6 +617,7 @@ export function createLive({ store, demo = false, together = true, times = {}, l
       player: null,
       token: null, // a hash of the secret they came with
       game: null, // the seed they were given
+      rules: null, // the rules they fly by
       trip: null, // the game being flown
       day: "",
       score: 0, // the best on this connection today
@@ -662,7 +688,7 @@ export function createLive({ store, demo = false, together = true, times = {}, l
         .finally(() => queued--);
     });
 
-    // The next connection may be to another server, which has to know the trip by then.
+    // The next connection may be to another server, which hears the trip again from there.
     const carry = async () => {
       conn.moving = true;
       if (!together && conn.trip) {
@@ -711,6 +737,8 @@ export function createLive({ store, demo = false, together = true, times = {}, l
 
   return {
     accept,
+    // The best of all time, for a page that isn't connected.
+    board: () => store.board(),
     get size() {
       return conns.size;
     },

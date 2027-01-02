@@ -146,6 +146,24 @@ for (const [kind, make] of Object.entries(makers)) {
       assert.equal(await store.trip("nothing"), null);
     });
 
+    test("a trip on a signed ticket lands once, and brings its score and its stars with it", async () => {
+      const { store } = await setUp("Asha", "Ravi");
+      const land = (id, who, score, stars = 0) => store.land(id, who, { score, planets: score, stars });
+      assert.deepEqual(await land("t1", "id-Asha", 9, 1), { best: 9, planets: 9, stars: 1 });
+      const again = await Promise.all([land("t1", "id-Asha", 30, 1), land("t1", "id-Ravi", 40, 1)]);
+      assert.deepEqual(again, Array(2).fill({ flown: { player: "id-Asha", score: 9 } }));
+      assert.deepEqual(await land("t2", "id-Asha", 4, -1), { best: 9, planets: 9, stars: 0 });
+      assert.deepEqual(await land("t3", "id-Asha", 0, -1), { best: 9, planets: 9, stars: 0 }); // never below none
+      assert.equal(await land("t4", "nobody", 50), null);
+      assert.deepEqual((await store.everybody(0)).players.map((p) => [p.name, p.score]), [["Asha", 9]]);
+      const { name, best, stars, pin } = await store.who("secret-Asha");
+      assert.deepEqual([name, best, stars, pin], ["Asha", 9, 0, false]);
+      assert.equal(await store.who("nothing"), null);
+      const has = { name: "Asha", best: 9, planets: 9, stars: 0, pin: false };
+      assert.deepEqual([await store.check("secret-Asha", "id-Asha"), await store.check("secret-Asha", "id-Ravi")], [has, null]);
+      assert.equal(await store.key(), await store.key());
+    });
+
     test("a trip remembers when it began and how far it got", async () => {
       const { clock, store } = await setUp("Asha");
       await store.openTrip({ id: "t", seed: 7, at: clock.time });
@@ -233,7 +251,7 @@ for (const [kind, make] of Object.entries(makers)) {
     test("the whole list comes in pieces, and shows what has changed since", async () => {
       const everyone = Array.from({ length: 63 }, (_, i) => `P${i}`);
       const { store } = await setUp(...everyone, "New");
-      for (const [i, name] of everyone.entries()) await store.record(`id-${name}`, { score: 100 - i, planets: 9 });
+      for (const [i, name] of everyone.entries()) await store.land(name, `id-${name}`, { score: 100 - i, planets: 9 });
       const [first, second] = [await store.everybody(0), await store.everybody(50)];
       assert.deepEqual([first.total, first.players.length, second.total, second.players.length], [63, 50, 63, 13]);
       assert.deepEqual([...first.players, ...second.players].map((p) => p.name), everyone);
@@ -241,8 +259,8 @@ for (const [kind, make] of Object.entries(makers)) {
       assert.deepEqual(await store.everybody(0), first); // the same when it is read again
 
       await store.rename("id-P1", "Meera", "meera");
-      await store.record("id-P60", { score: 500, planets: 60 });
-      await store.record("id-New", { score: 1, planets: 2 });
+      await store.land("again", "id-P60", { score: 500, planets: 60 });
+      await store.land("new", "id-New", { score: 1, planets: 2 });
       await store.forget("id-P2");
       const now = await store.everybody(0);
       assert.deepEqual(now.players.slice(0, 4).map((p) => [p.name, p.score, p.planets]), [["P60", 500, 60], ["P0", 100, 9], ["Meera", 99, 9], ["P3", 97, 9]]);
@@ -272,6 +290,22 @@ for (const [kind, make] of Object.entries(makers)) {
       assert.equal(await store.find("secret-Asha"), null);
       assert.equal(await store.register({ id: "x", token: "y", name: "Asha", nameId: "asha" }), null);
       assert.equal(await store.remove("asha"), false);
+    });
+
+    test("a reported name waits for somebody to look at it", async () => {
+      const { clock, store } = await setUp("Asha", "Ravi", "Leela");
+      assert.deepEqual(await store.reports(), []);
+      assert.equal(await store.report("id-Asha", "id-Ravi", "rude"), true);
+      await store.report("id-Asha", "id-Ravi", "private"); // the same player counts once
+      await store.report("id-Asha", "id-Leela", "rude");
+      clock.time += 1000;
+      await store.report("id-Ravi", "id-Leela", "unfair");
+      assert.equal(await store.report("nobody", "id-Ravi", "rude"), false);
+      const [first, second] = await store.reports();
+      assert.deepEqual([first, second.name, second.whys.sort()], [{ id: "id-Ravi", name: "Ravi", whys: ["unfair"], at: clock.time }, "Asha", ["private", "rude"]]);
+      await store.settle("id-Ravi");
+      assert.deepEqual([await store.removed("asha"), await store.remove("asha"), await store.removed("asha")], [false, true, true]);
+      assert.deepEqual(await store.reports(), []);
     });
 
     test("nobody can take a name while it is being removed", async () => {

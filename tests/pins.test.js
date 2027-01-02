@@ -101,8 +101,7 @@ for (const scoresOnly of [true, false]) {
   test(`${kind}: name and PIN let the same player in on another device`, async () => {
     const { urls, real, raw } = await serve({ servers: 2, scoresOnly });
     const { a, id, token } = await owner(urls[0], "Asha Rao");
-    await real.record(id, { score: 31, planets: 20 });
-    await real.addStars(id, 2);
+    await real.land("t", id, { score: 31, planets: 20, stars: 2 });
     const b = await connect(urls[1]);
     const { me, token: second } = await b.ask({ t: "signin", name: " asha  RAO", pin: PIN });
     assert.deepEqual([me.id, me.name, me.best, me.stars, me.pin], [id, "Asha Rao", 31, 2, true]);
@@ -221,10 +220,10 @@ test("whoever is forgotten is gone from every device", async () => {
 test("a life star used on one device is gone on the other", async () => {
   const { urls, real } = await serve({ servers: 2 });
   const { id, token } = await owner(urls[0]);
-  await real.addStars(id, 1);
+  await real.land("one", id, { score: 0, planets: 0, stars: 1 });
   const b = await connect(urls[1]);
   assert.equal((await b.ask({ t: "signin", name: "Asha", pin: PIN })).me.stars, 1);
-  await real.addStars(id, -1);
+  await real.land("two", id, { score: 0, planets: 0, stars: -1 });
   assert.equal((await connect(urls[0], { token })).me.stars, 0);
 });
 
@@ -233,23 +232,23 @@ test("a best score below the top ten is kept, with a PIN or without", async () =
   const store = createSparingStore(real);
   for (let i = 0; i < 10; i++) {
     await real.register({ id: `r${i}`, token: `r${i}`, name: `Rival ${i}`, nameId: `rival ${i}` });
-    await real.record(`r${i}`, { score: 50 + i, planets: 9 });
+    await real.land(`t${i}`, `r${i}`, { score: 50 + i, planets: 9 });
   }
-  const fly = async (id, trip, score) => {
-    await store.openTrip({ id: trip, seed: 1, at: Date.now() });
-    await store.begin(trip, id, { wide: true, start: -1 });
-    return store.finish(trip, id, { score, planets: 7 });
+  const fly = async (id, score) => {
+    const ticket = await store.ticket();
+    await store.begin(ticket.id, id, { wide: true, start: -1 });
+    return store.finish(ticket.id, id, { score, planets: 7 });
   };
   for (const id of ["p", "q"]) await store.register({ id, token: id, name: `Name ${id}`, nameId: `name ${id}` });
-  await fly("p", "one", 12);
-  await fly("q", "two", 12);
+  await fly("p", 12);
+  await fly("q", 12);
   await store.setPin("p", "salt.hash", "p");
   assert.equal((await real.about("p")).best, 12);
-  await fly("p", "three", 20);
-  await fly("q", "four", 20);
+  await fly("p", 20);
+  await fly("q", 20);
   assert.deepEqual([(await real.about("p")).best, (await real.about("q")).best], [20, 20]);
   const boards = await real.changes();
-  await fly("p", "five", 21);
+  await fly("p", 21);
   assert.equal(await real.changes(), boards); // the board is the same, so nobody has to read it again
 });
 
