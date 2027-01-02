@@ -1,0 +1,127 @@
+/* The pages that are only for reading: privacy, help, and being forgotten. They share the
+   game's ink and type, and need no script. */
+@font-face {
+  font-family: Cormorant;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../fonts/cormorant-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: Jost;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../fonts/jost-latin-wght-normal.woff2") format("woff2");
+}
+
+:root {
+  --ink: #031624;
+  --ivory: #f4eedd;
+  --mist: #b9d0dc;
+  --brass: #e9bc68;
+  --hairline: rgb(185 208 220 / 0.2);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+body {
+  padding: clamp(24px, 6vw, 72px) max(24px, env(safe-area-inset-right)) 96px max(24px, env(safe-area-inset-left));
+  background: var(--ink);
+  color: var(--mist);
+  font: 400 18px/1.6 Jost, system-ui, sans-serif;
+}
+
+header,
+main,
+footer {
+  max-width: 36em;
+  margin-inline: auto;
+}
+
+header a {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  color: var(--ivory);
+  font: 500 26px/1 Cormorant, Georgia, serif;
+  text-decoration: none;
+}
+
+h1,
+h2 {
+  color: var(--ivory);
+  font-family: Cormorant, Georgia, serif;
+  font-weight: 500;
+  text-wrap: balance;
+}
+
+h1 {
+  margin: clamp(32px, 7vw, 64px) 0 20px;
+  font-size: clamp(38px, 8vw, 54px);
+  line-height: 1.1;
+}
+
+h2 {
+  margin: 48px 0 12px;
+  font-size: 29px;
+  line-height: 1.2;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+main > * + p,
+ul + p {
+  margin-top: 14px;
+}
+
+ul,
+ol {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding-left: 1.2em;
+}
+
+li::marker {
+  color: var(--brass);
+}
+
+strong {
+  color: var(--ivory);
+  font-weight: 500;
+}
+
+a {
+  color: var(--brass);
+  text-underline-offset: 0.2em;
+}
+
+a:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  margin-top: 64px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+
+footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  color: var(--mist);
+  font-size: 16px;
+}

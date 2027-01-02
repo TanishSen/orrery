@@ -252,6 +252,11 @@ html:not([data-mode="title"]) .logo {
   width: min(25em, 100vw - 2 * var(--edge));
 }
 
+.prose a {
+  color: var(--brass-light);
+  text-underline-offset: 3px;
+}
+
 dialog p:empty {
   display: none;
 }
