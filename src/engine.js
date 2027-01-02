@@ -9,7 +9,7 @@ export const TURNS = 3;
 const TAU = Math.PI * 2;
 const CATCH_MARGIN = 14; // a planet catches a little outside its ring
 const NEAR = 1.9; // a comet within this many ring radii of a planet isn't lost yet
-const G = 8; // how strong gravity is. The comet is light, so it is all that has to be known
+const G = 12; // how strong gravity is. The comet is light, so it is all that has to be known
 const STEER = 9; // how eagerly a caught comet settles on its ring
 const SETTLE = 4; // how eagerly its speed becomes that of the ring
 const GRAZE = 0.76; // how close to the edge a catch has to be to earn a bonus
@@ -32,7 +32,7 @@ export function difficulty(n) {
   const k = 1 - exp(-n / 14);
   return {
     ring: 100 - 28 * k,
-    speed: 245 + 152 * k,
+    speed: 254 + 157 * k,
     gap: 270 + 40 * k,
     sway: n < 8 ? 0 : 44 * (1 - exp(-(n - 7) / 12)),
   };

@@ -16,7 +16,7 @@
 
 import { isRun } from "./replay.js";
 
-const VERSION = 3; // as in server/versions.js
+const VERSION = 4; // as in server/versions.js
 const BEAT = 15_000;
 const LATE = 8_000; // no answer to a beat in this long, and the line is dead
 const GIVE_UP = 12_000; // after this long without a line, say so
